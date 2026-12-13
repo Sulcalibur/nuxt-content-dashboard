@@ -1,5 +1,5 @@
 ---
-title: Smoke
+title: Smoke edited
 ---
 
-# Hi
+# Hi 2
