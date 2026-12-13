@@ -1,0 +1,69 @@
+{
+  "maintenanceEnabled": false,
+  "heroEmoji": "🌿",
+  "heroTitle": "Something new is <span class=\"highlight\">growing</span> in the garden",
+  "heroSubtitle": "The full Sulcalibur redesign is taking root - new writing, new energy, same pixel-perfect obsession. Here's what's been planted so far.",
+  "statusText": "under construction · update soon",
+  "showNow": true,
+  "showBluesky": true,
+  "showPhotos": true,
+  "estimatedReturn": null,
+  "contactEmail": "sulcalibur@me.com",
+  "socialLinks": [
+    {
+      "url": "https://bsky.app/profile/sulcalibur.com",
+      "displayName": "Bluesky",
+      "color": "#6699CC",
+      "description": "Thoughts and updates",
+      "active": true,
+      "sortOrder": 1,
+      "platform": "bluesky",
+      "username": "sulcalibur.com",
+      "icon": "butterfly"
+    },
+    {
+      "url": "https://github.com/Sulcalibur",
+      "displayName": "GitHub",
+      "color": "#333333",
+      "description": "My code repositories and projects",
+      "active": true,
+      "sortOrder": 2,
+      "platform": "github",
+      "username": "Sulcalibur",
+      "icon": "simple-icons:github"
+    },
+    {
+      "url": "https://twitter.com/sulcalibur",
+      "displayName": "Twitter",
+      "color": "#1DA1F2",
+      "description": "Thoughts and updates",
+      "active": false,
+      "sortOrder": 4,
+      "platform": "twitter",
+      "username": "sulcalibur",
+      "icon": "simple-icons:twitter"
+    },
+    {
+      "url": "https://linkedin.com/in/sulei",
+      "displayName": "LinkedIn",
+      "color": "#0077B5",
+      "description": "Professional profile",
+      "active": true,
+      "sortOrder": 6,
+      "platform": "linkedin",
+      "username": "sulei",
+      "icon": "simple-icons:linkedin"
+    },
+    {
+      "url": "https://youtube.com/@sulcalibur",
+      "displayName": "YouTube",
+      "color": "#FF0000",
+      "description": "Video content and tutorials",
+      "active": true,
+      "sortOrder": 8,
+      "platform": "youtube",
+      "username": "@sulcalibur",
+      "icon": "simple-icons:youtube"
+    }
+  ]
+}
