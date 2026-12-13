@@ -1,0 +1,89 @@
+{
+  "slug": "concept",
+  "status": "published",
+  "seo_title": "An honest concept test",
+  "seo_description": "Booking a desk by the hour instead of a lease or a café table. We're testing whether that's a real idea — five questions, two minutes, no signup required.",
+  "eyebrow": "An honest experiment",
+  "headline_lines": [
+    {
+      "text": "We're not sure"
+    },
+    {
+      "text": "this should exist."
+    },
+    {
+      "text": "Help us decide.",
+      "em": true
+    }
+  ],
+  "body": "DayDeskr is a bet that people would rather book a desk by the hour than sign a lease or squat in a café. Before we build more of it, we want to know whether that's true.",
+  "status_label": "Concept test open",
+  "hero_action": {
+    "label": "Answer five questions",
+    "target": "concept-form"
+  },
+  "hero_rail": {
+    "title": "What we're testing",
+    "items": [
+      {
+        "marker": "01",
+        "label": "Is the hour the right unit?",
+        "detail": "Not the day pass, not the month. Four hours on a Tuesday."
+      },
+      {
+        "marker": "02",
+        "label": "Will existing spaces host?",
+        "detail": "Hotels, cafés and studios with hours that earn nothing."
+      },
+      {
+        "marker": "03",
+        "label": "Will anyone trust a stranger's table?",
+        "detail": "Enough to pay in advance and turn up."
+      }
+    ]
+  },
+  "sections": [
+    {
+      "kind": "memo",
+      "id": "memo",
+      "eyebrow": "The argument",
+      "title": "The case for, the case against.",
+      "intro": "Short version, so you can disagree with something specific.",
+      "items": [
+        {
+          "label": "The problem",
+          "body": "Finding somewhere to work for four hours is absurdly hard. Everything is a monthly contract, a membership, or a café table you feel guilty about occupying."
+        },
+        {
+          "label": "The bet",
+          "body": "Spaces that already exist — hotels, cafés, pubs, studios — have empty hours. Sell those hours by the hour, booked the way you'd book a restaurant table."
+        },
+        {
+          "label": "The risk",
+          "body": "Two-sided marketplaces fail quietly: no hosts means no guests, no guests means no hosts. The six host types we target are the smallest set we think can break that loop city by city."
+        },
+        {
+          "label": "What we're not building",
+          "body": "Not another coworking brand with its own buildings. Not a job board. Not a subscription you forget to cancel."
+        },
+        {
+          "label": "Where we are",
+          "body": "Pre-launch. Nothing is bookable, no prices are set, and the form below is the entire product right now."
+        }
+      ]
+    },
+    {
+      "kind": "form",
+      "id": "concept-form",
+      "eyebrow": "Five questions",
+      "title": "Tell us if this works.",
+      "body": "Two minutes, no account. The answer we most want is the one that tells us not to bother.",
+      "form": {
+        "src": "https://forms.sulei.uk/z4zcsl",
+        "title": "DayDeskr concept-validation form",
+        "height": 1400,
+        "note": "One email when we open, and nothing else. Unsubscribe in one click."
+      }
+    }
+  ]
+}

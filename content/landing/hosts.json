@@ -1,0 +1,133 @@
+{
+  "slug": "hosts",
+  "status": "published",
+  "seo_title": "Hosts — get paid for your empty hours",
+  "seo_description": "Hotels, cafés, coworking spaces, pubs, studios and wellness clubs: list your spare desks and rooms by the hour. Host onboarding opens soon across the UK.",
+  "eyebrow": "For spaces with spare hours",
+  "headline_lines": [
+    {
+      "text": "Your empty hours"
+    },
+    {
+      "text": "are someone's"
+    },
+    {
+      "text": "best Monday.",
+      "em": true
+    }
+  ],
+  "body": "DayDeskr books desks by the hour. If you have a table, a quiet corner or a room that sits unused between nine and six, you can list it — and get paid for hours you already own.",
+  "status_label": "Host onboarding opens soon",
+  "hero_action": {
+    "label": "Join the host list",
+    "target": "host-form"
+  },
+  "hero_alt": {
+    "label": "Looking for a desk instead?",
+    "to": "/early-access"
+  },
+  "hero_rail": {
+    "title": "The hours you already own",
+    "items": [
+      {
+        "marker": "08:00",
+        "label": "Before the rush",
+        "detail": "Lobby tables, window seats, the quiet corner by the stairs."
+      },
+      {
+        "marker": "13:00",
+        "label": "The dead hour",
+        "detail": "Meeting rooms nobody booked, the back room between services."
+      },
+      {
+        "marker": "18:00",
+        "label": "After close",
+        "detail": "Studio time, event space, a room that only earns on weekends."
+      }
+    ]
+  },
+  "sections": [
+    {
+      "kind": "ledger",
+      "id": "spaces",
+      "eyebrow": "Who we're opening with",
+      "title": "Six kinds of space, one booking engine.",
+      "intro": "We're onboarding a handful of each type per city, so the first listings get the attention. Find yours below.",
+      "items": [
+        {
+          "n": "01",
+          "title": "Hotel or aparthotel",
+          "body": "Day-use rooms, lobby tables and the business corner that only fills at breakfast.",
+          "tag": "Room or desk, by the hour"
+        },
+        {
+          "n": "02",
+          "title": "Café or coffee shop",
+          "body": "The tables that sit empty between the morning rush and lunch, sold as a proper place to work.",
+          "tag": "Table, by the hour"
+        },
+        {
+          "n": "03",
+          "title": "Coworking or serviced office",
+          "body": "Hot desks and meeting rooms you can't fill on a monthly contract, sold by the hour instead.",
+          "tag": "Hot desk or meeting room"
+        },
+        {
+          "n": "04",
+          "title": "Pub, bar or restaurant",
+          "body": "Daytime floors that earn nothing until six, and a function room that earns nothing until Saturday.",
+          "tag": "Table or private room"
+        },
+        {
+          "n": "05",
+          "title": "Studio or creative venue",
+          "body": "Photography studios, rehearsal rooms and workshop space with daylight hours to spare.",
+          "tag": "Studio, half or full day"
+        },
+        {
+          "n": "06",
+          "title": "Gym, spa or wellness club",
+          "body": "Members' lounges and treatment rooms that are quiet exactly when remote workers need them.",
+          "tag": "Lounge or treatment room"
+        }
+      ]
+    },
+    {
+      "kind": "steps",
+      "id": "next",
+      "eyebrow": "What happens next",
+      "title": "From waitlist to first booking.",
+      "intro": "No contract and no exclusivity. You keep the hours you want to keep.",
+      "items": [
+        {
+          "n": "01",
+          "title": "Join the host list",
+          "body": "Two minutes, seven questions. Tell us what you have and where it is."
+        },
+        {
+          "n": "02",
+          "title": "We onboard your city",
+          "body": "When we open near you, we walk the space with you and agree the hours, the price and the house rules."
+        },
+        {
+          "n": "03",
+          "title": "You start getting booked",
+          "body": "Guests book the hours they need and check in at the desk. You see every booking before it happens."
+        }
+      ]
+    },
+    {
+      "kind": "form",
+      "id": "host-form",
+      "eyebrow": "Host early access",
+      "title": "Tell us about your space.",
+      "body": "We're building this now — nothing on this page is bookable yet. Leave your details and we'll email you when host onboarding opens in your city.",
+      "form": {
+        "src": "https://forms.sulei.uk/frn14s",
+        "title": "DayDeskr host early-access form",
+        "height": 1460,
+        "note": "We'll only use this to contact you about hosting. No newsletter, no sharing."
+      }
+    }
+  ]
+}

@@ -1,0 +1,109 @@
+{
+  "slug": "early-access",
+  "status": "published",
+  "seo_title": "Early access — book a desk by the hour",
+  "seo_description": "A desk at nine, gone by six, no lease. DayDeskr is opening hourly desks in hotels, cafés and coworking spaces across the UK. Join the early-access list.",
+  "eyebrow": "For people who work away from home",
+  "headline_lines": [
+    {
+      "text": "A desk at nine."
+    },
+    {
+      "text": "Gone by six."
+    },
+    {
+      "text": "No lease.",
+      "em": true
+    }
+  ],
+  "body": "Book a desk, a meeting room or a quiet corner by the hour — in hotels, cafés and coworking spaces across the UK. Pay for the hours you use, not the month you don't.",
+  "status_label": "Booking opens soon",
+  "hero_action": {
+    "label": "Get early access",
+    "target": "seeker-form"
+  },
+  "hero_alt": {
+    "label": "Hosting a space instead?",
+    "to": "/hosts"
+  },
+  "hero_rail": {
+    "title": "Hours you've had to improvise",
+    "items": [
+      {
+        "marker": "08:00",
+        "label": "The early start",
+        "detail": "Before the café opens properly, when you need a table and a socket."
+      },
+      {
+        "marker": "11:00",
+        "label": "The call with nowhere to take it",
+        "detail": "Two hours of video calls, a laptop, and no room that's yours."
+      },
+      {
+        "marker": "15:00",
+        "label": "The afternoon that moves",
+        "detail": "A change of scene that shouldn't cost a day pass or a deposit."
+      }
+    ]
+  },
+  "sections": [
+    {
+      "kind": "steps",
+      "id": "how",
+      "eyebrow": "How it will work",
+      "title": "Three steps, no subscription.",
+      "intro": "The whole product is meant to be shorter than the walk to the desk.",
+      "items": [
+        {
+          "n": "01",
+          "title": "Find a space near you",
+          "body": "Search by the hour, the day or the half-day. Every listing shows what's actually there: sockets, Wi-Fi, quiet, food, whether you can take a call."
+        },
+        {
+          "n": "02",
+          "title": "Book only the hours you need",
+          "body": "Nine until one. Two until five. No minimum spend, no joining fee, no membership to cancel."
+        },
+        {
+          "n": "03",
+          "title": "Turn up and check in",
+          "body": "Your booking is confirmed at the desk before you arrive, so nobody has to explain you to a member of staff."
+        }
+      ]
+    },
+    {
+      "kind": "memo",
+      "id": "honest",
+      "eyebrow": "The honest bit",
+      "title": "What we're still getting right.",
+      "intro": "These pages exist to find out whether this is worth building properly. Here is the state of it.",
+      "items": [
+        {
+          "label": "Not live yet",
+          "body": "Nothing on DayDeskr is bookable today. There are no listings to browse and no prices to quote — this page is the product for now."
+        },
+        {
+          "label": "City by city",
+          "body": "We're opening one city at a time rather than claiming nationwide coverage. Your postcode in the form is how we choose the first one."
+        },
+        {
+          "label": "Priced per hour",
+          "body": "The model is hourly, set by the host, with the total shown before you pay. If hourly turns out to be the wrong idea, we'd rather hear it now."
+        }
+      ]
+    },
+    {
+      "kind": "form",
+      "id": "seeker-form",
+      "eyebrow": "Seeker early access",
+      "title": "Tell us where you work.",
+      "body": "Leave your details and we'll email you the week booking opens in your city — one email, not a newsletter.",
+      "form": {
+        "src": "https://forms.sulei.uk/nfnv0q",
+        "title": "DayDeskr desk-seeker early-access form",
+        "height": 1500,
+        "note": "We'll only use this to contact you about DayDeskr. No newsletter, no sharing."
+      }
+    }
+  ]
+}
