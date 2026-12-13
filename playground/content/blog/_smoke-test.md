@@ -1,0 +1,5 @@
+---
+title: Smoke
+---
+
+# Hi
