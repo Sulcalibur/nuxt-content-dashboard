@@ -6,63 +6,76 @@ before assuming it.
 
 ## What this is
 
-`nuxtcms` ("Nuxt CMS") is a small file-based CMS: Markdown and JSON live in
-`content/`, Nuxt Content indexes them into SQLite, and two Nuxt pages render
-them. There is no admin panel, no external CMS and no database server. The
-sample content is branded "DayDeskr" (hourly workspace booking), but the app
-itself is a generic content browser.
+`nuxt-content-dashboard` is a Nuxt module: a CMS dashboard at `/admin` for
+sites built on Nuxt Content (edit Markdown documents, media uploads, draft /
+publish). `playground/` is a Nuxt app that runs the module against real
+content; it started life as `nuxtcms`, a small file-based content browser whose
+sample content is branded "DayDeskr".
 
-Read `docs/BRIEF.md` for purpose, data flow, known gaps and open questions.
+Read `docs/SPEC.md` for the agreed module spec and `docs/BRIEF.md` for the
+original app brief.
 
 ## Stack
 
-- Nuxt 4 (`nuxt` `^4.7.0`, resolved 4.7.1) with Vue 3 and Vue Router.
-- `@nuxt/content` `^3.16.0` (resolved 3.17.0) for the content layer.
-- `better-sqlite3` `^13.2.0` as the local SQLite driver behind Nuxt Content.
-- Plain hand-written CSS in `app/assets/main.css` (no Tailwind, no UI library).
+- Nuxt 4 (`nuxt` `^4.7.1`) with Vue 3 and Vue Router.
+- `@nuxt/content` `^3.17.0` for the content layer of the playground.
+- `better-sqlite3` `^13.2.0` as the local SQLite driver behind Nuxt Content
+  (optional peer of `@nuxt/content`, kept as a dev dependency).
+- `@nuxt/module-builder` `^1.0.4` to build the module into `dist/`.
+- Plain hand-written CSS in `playground/app/assets/main.css` (no Tailwind, no UI
+  library).
+- ESLint (`@nuxt/eslint` + `@nuxt/eslint-config`), Prettier, Vitest,
+  `vue-tsc`, TypeScript 5.9.
 - pnpm (`pnpm-lock.yaml`, lockfileVersion 9.0). No `packageManager` field pins a
   pnpm version.
 
-No Docker, CI, lint, formatter or test tooling exists in the repo.
-
 ## Commands
-
-Only these scripts exist (`package.json`):
 
 | Command | What it does |
 |---|---|
-| `pnpm install` | Install deps; `postinstall` runs `nuxt prepare` |
-| `pnpm dev` | Dev server on http://localhost:3000 (verified working) |
-| `pnpm build` | SSR build into `.output/` (verified working) |
-| `pnpm preview` | Preview the built output |
-| `pnpm generate` | Static generation (currently **fails**, see Gotchas) |
+| `pnpm install` | Install dependencies |
+| `pnpm dev` | Playground dev server on http://localhost:3000 |
+| `pnpm dev:build` | Production (SSR) build of the playground |
+| `pnpm generate` | Static generation of the playground (currently **fails**, see Gotchas) |
+| `pnpm build` | Build the module into `dist/` (`nuxt-module-build build`) |
+| `pnpm prepack` | Same as `pnpm build`, run before publishing |
+| `pnpm lint` | ESLint over the repo |
+| `pnpm lint:fix` | ESLint with `--fix` |
+| `pnpm typecheck` | `vue-tsc --noEmit` for `src/` and `test/` |
+| `pnpm test` | Vitest unit tests |
 
-There is no `test`, `lint` or `typecheck` script. Do not claim to have run one.
-`nuxi typecheck` is not usable out of the box because `vue-tsc` is not installed.
+`pnpm typecheck` needs the generated `.nuxt/tsconfig.json`; run
+`pnpm nuxt-module-build prepare` (or `pnpm build`) once after installing.
 
 ## Directory map
 
 | Path | Purpose |
 |---|---|
-| `app/app.vue` | Root layout: header, sidebar content tree, `<NuxtPage />` |
-| `app/pages/index.vue` | Overview page listing every `content` document |
-| `app/pages/[...slug].vue` | Catch-all: renders one document by route path, 404 if missing |
-| `app/assets/main.css` | All styles and design tokens (single stylesheet) |
-| `content/**/*.md` | Markdown documents (`content` collection, type `page`) |
-| `content/landing/*.json` | Structured landing data (`landing` collection, type `data`) |
-| `content.config.ts` | Collection definitions and frontmatter schema |
-| `nuxt.config.ts` | Module list, global CSS, head metadata |
-| `README.md` | Short human-facing overview |
-| `docs/BRIEF.md` | Detailed project brief |
-| `.data/content/contents.sqlite` | Generated content database (gitignored) |
-| `.nuxt/`, `.output/` | Generated build artifacts (gitignored) |
+| `src/module.ts` | Module definition, options and runtime config wiring |
+| `src/runtime/` | Module runtime code (dashboard pages, server routes) - empty for now |
+| `test/module.test.ts` | Unit tests for the module options and runtime config |
+| `playground/app/app.vue` | Playground shell: header, sidebar content tree, `<NuxtPage />` |
+| `playground/app/pages/index.vue` | Overview page listing every `content` document |
+| `playground/app/pages/[...slug].vue` | Catch-all: renders one document by route path, 404 if missing |
+| `playground/app/assets/main.css` | All playground styles and design tokens |
+| `playground/content/**/*.md` | Markdown documents (`content` collection, type `page`) |
+| `playground/content/landing/*.json` | Structured landing data (`landing` collection, type `data`) |
+| `playground/content.config.ts` | Collection definitions and frontmatter schema |
+| `playground/nuxt.config.ts` | Registers `../src/module` and `@nuxt/content`, CSS, head metadata |
+| `playground/.data/content/contents.sqlite` | Generated content database (gitignored) |
+| `.nuxt/`, `dist/`, `playground/.nuxt/`, `playground/.output/`, `playground/.data/` | Generated build artifacts (gitignored) |
+| `README.md` | Module install, usage, options and playground commands |
+| `docs/SPEC.md` | Agreed module spec |
+| `docs/BRIEF.md` | Original app brief |
 
-There are no `server/` routes, `components/`, `composables/`, `stores/`,
-`middleware/`, `plugins/`, `public/` or `tests/` directories. Do not invent them.
+There is no `playground/package.json`: the playground resolves dependencies from
+the root `node_modules`. There are no `playground/server/` routes,
+`components/`, `composables/`, `stores/`, `middleware/`, `plugins/` or `public/`
+directories yet. Do not invent them.
 
-## Content model
+## Content model (playground)
 
-`content.config.ts` defines two collections:
+`playground/content.config.ts` defines two collections:
 
 - `content` (`type: 'page'`, source `**/*.md`): optional frontmatter
   `title` and `description` (both `z.string().optional()`).
@@ -78,15 +91,22 @@ Markdown is rendered with `ContentRenderer`; the page template prints
 `doc.title` as the H1 and CSS hides the H1 inside rendered prose
 (`.prose h1 { display: none }`).
 
-## CMS / backend and environment variables
+## Module options and environment
 
-The "CMS" is the filesystem: `content/` is the source of truth, indexed by Nuxt
-Content into `.data/content/contents.sqlite` through `better-sqlite3`. It does
-**not** talk to Directus or any other external backend.
+`src/module.ts` uses `configKey: 'contentDashboard'`:
 
-No environment variables are required for local dev or build. `.env` is
-gitignored, and the repo contains no `.env` file or `.env.example`, so none can
-be verified or should be invented. `nuxt.config.ts` sets no `runtimeConfig`.
+| Option | Default |
+|---|---|
+| `adminPath` | `/admin` |
+| `password` | `undefined` |
+| `sessionSecret` | `undefined` |
+| `uploadsDir` | `public/uploads` |
+| `maxUploadSize` | `10485760` (10MB) |
+
+`NUXT_CONTENT_DASHBOARD_PASSWORD` and `NUXT_CONTENT_DASHBOARD_SESSION_SECRET`
+are read as fallbacks for `password` / `sessionSecret`. `adminPath` is exposed
+in public runtime config; `uploadsDir` and the credentials only in private
+runtime config. The playground itself needs no environment variables.
 
 ## Conventions the code follows
 
@@ -94,56 +114,52 @@ be verified or should be invented. `nuxt.config.ts` sets no `runtimeConfig`.
 - Data loading uses top-level `await useAsyncData('<stable-key>', () => ...)`
   with Nuxt Content helpers: `queryCollection('content')...` and
   `queryCollectionNavigation('content')`.
-- TypeScript style in the repo: 2-space indent, single quotes, **no
-  semicolons**, trailing commas in multiline objects.
+- TypeScript style: 2-space indent, single quotes, **no semicolons**, trailing
+  commas in multiline objects (enforced by `.prettierrc`; ESLint stylistic rules
+  are off).
 - CSS class names are kebab-case with BEM-like modifiers
   (`.side-link`, `.side-link--child`, `.title--doc`). Colours, fonts and sizes
   come from CSS custom properties in `:root`.
 - Collections are lowercase singular names (`content`, `landing`).
-- There is no commit history to inspect: this checkout has no `.git` directory,
-  so a commit style cannot be verified.
 
 ## Verifying a change
 
-There is no automated test suite. A change is verified by:
-
 1. `pnpm build` completes without errors.
-2. `pnpm dev`, then load `/` and the affected document path; the sidebar entry
+2. `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.
+3. `pnpm dev:build` completes without errors.
+4. `pnpm dev`, then load `/` and the affected document path; the sidebar entry
    appears with the expected title and the page renders (HTTP 200, correct
    `<title>`).
-3. For content changes: the file is in the right place (`content/<path>.md`
-   maps to `/<path>`), frontmatter is valid YAML, and internal links resolve to
-   pages that exist.
-4. `pnpm generate` passes if the change touches navigation or links (it does
+5. For content changes: the file is in the right place
+   (`playground/content/<path>.md` maps to `/<path>`), frontmatter is valid
+   YAML, and internal links resolve to pages that exist.
+6. `pnpm generate` passes if the change touches navigation or links (it does
    not pass today; see below).
 
-Done means: build passes, the page is reachable in dev with no 404 and no
-console/server errors, and no generated directory (`.nuxt`, `.output`, `.data`)
-was hand-edited.
+Done means: build, lint, typecheck and tests pass, the page is reachable in dev
+with no 404 and no console/server errors, and no generated directory (`.nuxt`,
+`dist`, `.output`, `.data`) was hand-edited.
 
 ## Gotchas
 
-- **Not a git repository.** Despite being described as a git worktree, this
-  checkout has no `.git`; `git status` fails. Do not assume git history, and do
-  not try to commit.
 - **`pnpm generate` fails today** (verified): prerendering fails for `/pages`,
   `/pages/design-system` (sidebar links to directory paths with no
   `index.md`) and `/browse` (linked from `content/homepage/index.md`, no such
-  page). `pnpm build` and `pnpm dev` are fine.
-- **The `landing` collection is unused.** `content/landing/*.json` is indexed,
-  but no page queries it; only the `content` collection is rendered. The
-  `/early-access`, `/hosts` and `/concept` URLs referenced inside those JSON
-  files do not exist in the app.
-- **Brand mismatch.** The app chrome says "Nuxt CMS"; all sample content is
-  DayDeskr marketing copy.
-- **Stale design-system doc.** `content/pages/design-system/ucard.md` documents
-  a `UCardFlexible` component (props, animations, Tailwind classes) that does
-  not exist anywhere in this repo.
+  page). `pnpm dev:build` and `pnpm dev` are fine.
+- **The `landing` collection is unused.** `playground/content/landing/*.json`
+  is indexed, but no page queries it; only the `content` collection is
+  rendered. The `/early-access`, `/hosts` and `/concept` URLs referenced inside
+  those JSON files do not exist in the app.
+- **Brand mismatch.** The playground chrome says "Nuxt CMS"; all sample
+  content is DayDeskr marketing copy.
+- **Stale design-system doc.** `playground/content/pages/design-system/ucard.md`
+  documents a `UCardFlexible` component (props, animations, Tailwind classes)
+  that does not exist anywhere in this repo.
 - **Fonts are never loaded.** `main.css` references Instrument Sans, IBM Plex
   Mono and Archivo, but there is no `@font-face`, `@import` or font module, so
   the browser falls back to system fonts.
 - **Sidebar limitations.** `app.vue` renders only two levels and duplicates
   entries for index documents (e.g. `/faq` twice); deeper docs such as
   `/pages/design-system/ucard` are not listed.
-- Generated directories are gitignored: never edit `.nuxt/`, `.output/` or
-  `.data/`; change the source files instead.
+- Generated directories are gitignored: never edit `.nuxt/`, `dist/`,
+  `.output/` or `.data/`; change the source files instead.
