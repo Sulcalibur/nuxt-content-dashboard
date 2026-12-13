@@ -1,4 +1,15 @@
-import { defineNuxtModule } from '@nuxt/kit'
+import { resolve } from 'node:path'
+import {
+  addComponentsDir,
+  addImportsDir,
+  addLayout,
+  addServerHandler,
+  createResolver,
+  defineNuxtModule,
+  extendPages,
+  hasNuxtModule,
+  useLogger,
+} from '@nuxt/kit'
 
 export interface ModuleOptions {
   /**
@@ -7,25 +18,40 @@ export interface ModuleOptions {
    */
   adminPath: string
   /**
+   * Directory of documents the dashboard edits. Relative paths are resolved
+   * from the Nuxt root directory.
+   * @default '<rootDir>/content'
+   */
+  contentDir: string
+  /**
    * Shared dashboard password. Prefer `NUXT_CONTENT_DASHBOARD_PASSWORD`;
    * this option exists as a fallback for local development only.
    */
   password?: string
   /**
    * Secret used to sign the session cookie. Prefer
-   * `NUXT_CONTENT_DASHBOARD_SESSION_SECRET`.
+   * `NUXT_CONTENT_DASHBOARD_SESSION_SECRET`; when absent it is derived from
+   * the password so local development works with one variable.
    */
   sessionSecret?: string
   /**
-   * Directory (relative to the Nuxt root) where media uploads are written.
-   * @default 'public/uploads'
+   * URL POSTed after a successful Git push (for example a Coolify deploy
+   * webhook). Prefer `NUXT_CONTENT_DASHBOARD_DEPLOY_HOOK`.
    */
-  uploadsDir: string
+  deployHookUrl?: string
   /**
-   * Maximum upload size in bytes.
-   * @default 10 * 1024 * 1024 (10MB)
+   * Push the content commit when the current branch has a remote upstream.
+   * @default true
    */
-  maxUploadSize: number
+  gitPush: boolean
+}
+
+type ServerMethod = 'get' | 'post' | 'put' | 'delete'
+
+function normalizeAdminPath(adminPath: string): string {
+  const withLeadingSlash = adminPath.startsWith('/') ? adminPath : `/${adminPath}`
+  if (withLeadingSlash.length <= 1) return withLeadingSlash
+  return withLeadingSlash.replace(/\/+$/, '')
 }
 
 export default defineNuxtModule<ModuleOptions>({
@@ -35,12 +61,19 @@ export default defineNuxtModule<ModuleOptions>({
   },
   defaults: {
     adminPath: '/admin',
+    contentDir: 'content',
     password: undefined,
     sessionSecret: undefined,
-    uploadsDir: 'public/uploads',
-    maxUploadSize: 10 * 1024 * 1024,
+    deployHookUrl: undefined,
+    gitPush: true,
   },
   setup(options, nuxt) {
+    const logger = useLogger('nuxt-content-dashboard')
+    const { resolve: runtimeResolve } = createResolver(import.meta.url)
+
+    const adminPath = normalizeAdminPath(options.adminPath)
+    const contentDir = resolve(nuxt.options.rootDir, options.contentDir)
+
     // Read the env vars here as well as through runtimeConfig so they also
     // apply at build time (module setup does not run through the runtime
     // config loader).
@@ -48,20 +81,85 @@ export default defineNuxtModule<ModuleOptions>({
       options.password ?? process.env.NUXT_CONTENT_DASHBOARD_PASSWORD
     const sessionSecret =
       options.sessionSecret ?? process.env.NUXT_CONTENT_DASHBOARD_SESSION_SECRET
+    const deployHookUrl =
+      options.deployHookUrl ?? process.env.NUXT_CONTENT_DASHBOARD_DEPLOY_HOOK
 
     // Public: the dashboard needs adminPath in the browser to build its links.
     nuxt.options.runtimeConfig.public.contentDashboard = {
-      adminPath: options.adminPath,
+      adminPath,
     }
 
-    // Private: never exposed to the client. uploadsDir is a server filesystem
-    // path; password/sessionSecret are server-only credentials. The matching
-    // NUXT_CONTENT_DASHBOARD_* env vars override these at runtime.
+    // Private: never exposed to the client. contentDir is a server filesystem
+    // path; password, sessionSecret and deployHookUrl are server-only
+    // credentials. The matching NUXT_CONTENT_DASHBOARD_* env vars override
+    // these at runtime.
     nuxt.options.runtimeConfig.contentDashboard = {
-      adminPath: options.adminPath,
-      uploadsDir: options.uploadsDir,
+      adminPath,
+      contentDir,
+      deployHookUrl,
+      gitPush: options.gitPush,
       password,
       sessionSecret,
     }
+
+    if (!password) {
+      logger.warn(
+        'No dashboard password is set. Set NUXT_CONTENT_DASHBOARD_PASSWORD (or the password option), otherwise the admin login rejects every request.',
+      )
+    }
+
+    // The admin UI is built from Nuxt UI components; a host without it still
+    // builds, but the dashboard renders unstyled and its controls lose their
+    // behaviour, so say exactly what to install.
+    if (!hasNuxtModule('@nuxt/ui', nuxt)) {
+      logger.warn(
+        '@nuxt/ui is not installed. The content dashboard UI is built with Nuxt UI components: run `npx nuxi module add ui` and add `@nuxt/ui` to your modules.',
+      )
+    }
+
+    extendPages((pages) => {
+      pages.push({
+        name: 'content-dashboard',
+        path: adminPath,
+        file: runtimeResolve('./runtime/app/pages/admin/index.vue'),
+      })
+      pages.push({
+        name: 'content-dashboard-login',
+        path: `${adminPath === '/' ? '' : adminPath}/login`,
+        file: runtimeResolve('./runtime/app/pages/admin/login.vue'),
+      })
+    })
+
+    addLayout(runtimeResolve('./runtime/app/layouts/admin-layout.vue'), 'admin')
+    addComponentsDir({
+      path: runtimeResolve('./runtime/app/components'),
+      pathPrefix: false,
+    })
+    addImportsDir(runtimeResolve('./runtime/app/composables'))
+
+    const addApiHandler = (
+      route: string,
+      method: ServerMethod,
+      handler: string,
+    ) => {
+      addServerHandler({
+        route: `/api/content-dashboard${route}`,
+        method,
+        handler: runtimeResolve(`./runtime/server/api/${handler}`),
+      })
+    }
+
+    addApiHandler('/login', 'post', 'login.post')
+    addApiHandler('/logout', 'post', 'logout.post')
+    addApiHandler('/session', 'get', 'session.get')
+    addApiHandler('/documents', 'get', 'documents/index.get')
+    addApiHandler('/documents', 'post', 'documents/index.post')
+    addApiHandler('/documents/**:path', 'get', 'documents/[...path].get')
+    addApiHandler('/documents/**:path', 'put', 'documents/[...path].put')
+    addApiHandler('/documents/**:path', 'delete', 'documents/[...path].delete')
+    // A `/documents/**:path/rename` route would never be reached: the router
+    // returns the first wildcard match, so the rename handler is the POST
+    // method of the same wildcard route and validates the `/rename` suffix.
+    addApiHandler('/documents/**:path', 'post', 'documents/[...path]/rename.post')
   },
 })

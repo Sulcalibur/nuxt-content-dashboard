@@ -6,160 +6,126 @@ before assuming it.
 
 ## What this is
 
-`nuxt-content-dashboard` is a Nuxt module: a CMS dashboard at `/admin` for
-sites built on Nuxt Content (edit Markdown documents, media uploads, draft /
-publish). `playground/` is a Nuxt app that runs the module against real
-content; it started life as `nuxtcms`, a small file-based content browser whose
-sample content is branded "DayDeskr".
+`nuxt-content-dashboard` is a Nuxt module that adds a Markdown CMS dashboard to
+a Nuxt Content app. The dashboard is mounted at `/admin` (configurable), lists
+and edits the Markdown/JSON documents under the app's content directory, and
+saves through Git: it writes the file, commits it, pushes when a remote is
+configured, then optionally pings a deploy hook.
 
-Read `docs/SPEC.md` for the agreed module spec and `docs/BRIEF.md` for the
-original app brief.
+`playground/` is a demo Nuxt app using the module. Its content is an import of
+the Sulcalibur Directus site.
+
+Read `docs/SPEC.md` for the agreed scope and `docs/BRIEF.md` for the original
+project brief.
 
 ## Stack
 
-- Nuxt 4 (`nuxt` `^4.7.1`) with Vue 3 and Vue Router.
-- `@nuxt/content` `^3.17.0` for the content layer of the playground.
-- `better-sqlite3` `^13.2.0` as the local SQLite driver behind Nuxt Content
-  (optional peer of `@nuxt/content`, kept as a dev dependency).
-- `@nuxt/module-builder` `^1.0.4` to build the module into `dist/`.
-- Plain hand-written CSS in `playground/app/assets/main.css` (no Tailwind, no UI
-  library).
-- ESLint (`@nuxt/eslint` + `@nuxt/eslint-config`), Prettier, Vitest,
-  `vue-tsc`, TypeScript 5.9.
-- pnpm (`pnpm-lock.yaml`, lockfileVersion 9.0). No `packageManager` field pins a
-  pnpm version.
+- Nuxt 4 (`nuxt` `^4.7.1`) with Vue 3.
+- `@nuxt/content` `^3.17.0` for the content layer and `better-sqlite3` as its
+  local SQLite driver.
+- `@nuxt/ui` v4 for the dashboard UI (Tailwind CSS based).
+- Playground extras: `@nuxtjs/seo`, `@nuxt/fonts`, `@nuxt/image`.
+- pnpm (`pnpm-lock.yaml`), TypeScript 5.9 (pinned: newer majors are not yet
+  supported by vue-tsc/typescript-eslint), Vitest, ESLint + Prettier.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `pnpm install` | Install dependencies |
-| `pnpm dev` | Playground dev server on http://localhost:3000 |
-| `pnpm dev:build` | Production (SSR) build of the playground |
-| `pnpm generate` | Static generation of the playground (currently **fails**, see Gotchas) |
-| `pnpm build` | Build the module into `dist/` (`nuxt-module-build build`) |
-| `pnpm prepack` | Same as `pnpm build`, run before publishing |
-| `pnpm lint` | ESLint over the repo |
-| `pnpm lint:fix` | ESLint with `--fix` |
-| `pnpm typecheck` | `vue-tsc --noEmit` for `src/` and `test/` |
+| `pnpm install` | Install deps; `postinstall` runs `nuxt prepare` |
+| `pnpm dev` | Dev server for the playground on http://localhost:3000 |
+| `pnpm dev:build` | SSR build of the playground |
+| `pnpm generate` | Static generation of the playground (verified passing) |
+| `pnpm build` | Build the module into `dist/` |
+| `pnpm lint` / `pnpm lint:fix` | ESLint / ESLint with fixes |
+| `pnpm typecheck` | `vue-tsc --noEmit` |
 | `pnpm test` | Vitest unit tests |
 
-`pnpm typecheck` needs the generated `.nuxt/tsconfig.json`; run
-`pnpm nuxt-module-build prepare` (or `pnpm build`) once after installing.
+The dashboard needs a password. For local dev:
+
+```bash
+NUXT_CONTENT_DASHBOARD_PASSWORD=dev pnpm dev   # then open /admin
+```
+
+Optional: `NUXT_CONTENT_DASHBOARD_SESSION_SECRET`,
+`NUXT_CONTENT_DASHBOARD_DEPLOY_HOOK`. See `.env.example`.
 
 ## Directory map
 
 | Path | Purpose |
 |---|---|
-| `src/module.ts` | Module definition, options and runtime config wiring |
-| `src/runtime/` | Module runtime code (dashboard pages, server routes) - empty for now |
-| `test/module.test.ts` | Unit tests for the module options and runtime config |
-| `playground/app/app.vue` | Playground shell: header, sidebar content tree, `<NuxtPage />` |
-| `playground/app/pages/index.vue` | Overview page listing every `content` document |
-| `playground/app/pages/[...slug].vue` | Catch-all: renders one document by route path, 404 if missing |
-| `playground/app/assets/main.css` | All playground styles and design tokens |
-| `playground/content/**/*.md` | Markdown documents (`content` collection, type `page`) |
-| `playground/content/landing/*.json` | Structured landing data (`landing` collection, type `data`) |
-| `playground/content.config.ts` | Collection definitions and frontmatter schema |
-| `playground/nuxt.config.ts` | Registers `../src/module` and `@nuxt/content`, CSS, head metadata |
-| `playground/.data/content/contents.sqlite` | Generated content database (gitignored) |
-| `.nuxt/`, `dist/`, `playground/.nuxt/`, `playground/.output/`, `playground/.data/` | Generated build artifacts (gitignored) |
-| `README.md` | Module install, usage, options and playground commands |
-| `docs/SPEC.md` | Agreed module spec |
-| `docs/BRIEF.md` | Original app brief |
-
-There is no `playground/package.json`: the playground resolves dependencies from
-the root `node_modules`. There are no `playground/server/` routes,
-`components/`, `composables/`, `stores/`, `middleware/`, `plugins/` or `public/`
-directories yet. Do not invent them.
+| `src/module.ts` | Module definition, options, runtimeConfig, page/API registration |
+| `src/runtime/app/pages/admin/` | Dashboard pages (`index.vue`, `login.vue`) |
+| `src/runtime/app/components/` | Admin UI components (document tree, save status) |
+| `src/runtime/app/composables/` | Typed API client |
+| `src/runtime/app/layouts/` | Admin layout (wraps pages in `UApp`) |
+| `src/runtime/server/api/` | Admin API handlers under `/api/content-dashboard` |
+| `src/runtime/server/utils/` | Session auth, path safety, document IO, Git/deploy |
+| `playground/app/` | Demo public site (pages, layout, styles) |
+| `playground/content/` | Imported content: `blog/`, `categories/`, `photos/`, `micro-posts/`, `landing/` |
+| `playground/public/uploads/` | Imported/uploaded assets |
+| `playground/content.config.ts` | Content collections and schemas |
+| `playground/nuxt.config.ts` | Playground config (registers the module) |
+| `test/` | Vitest unit tests |
+| `docs/SPEC.md`, `docs/BRIEF.md` | Scope and background |
+| `.data/`, `.nuxt/`, `.output/`, `dist/` | Generated, gitignored |
 
 ## Content model (playground)
 
-`playground/content.config.ts` defines two collections:
+`playground/content.config.ts` defines:
 
-- `content` (`type: 'page'`, source `**/*.md`): optional frontmatter
-  `title` and `description` (both `z.string().optional()`).
-- `landing` (`type: 'data'`, source `landing/*.json`): no explicit schema.
+- `content` (`type: 'page'`, source `**/*.md`): title, description, date,
+  categories, tags, draft, cover, post type/colour fields, photo fields
+  (`image`, `alt`, `location`, `camera`), micro-post fields (`bluesky`).
+- `landing` (`type: 'data'`, source `landing/*.json`): site settings and home.
+- `categories` (`type: 'data'`, source `categories/*.json`): one JSON per
+  category (`name`, `slug`, `description`, `color`).
 
-Routing is path-based: `content/faq/index.md` is served at `/faq`,
-`content/pages/about.md` at `/pages/about`. When frontmatter `title` or
-`description` is absent, Nuxt Content derives them from the first H1 and first
-paragraph (verified: `content/homepage/index.md` renders as "Welcome to
-DayDeskr" in the sidebar).
+Data collections wrap their JSON payload in `meta`; query them with
+`queryCollection(name).all()` and read `entry.meta` (they have no `path`
+column). Page collections do have `path`, `title`, etc.
 
-Markdown is rendered with `ContentRenderer`; the page template prints
-`doc.title` as the H1 and CSS hides the H1 inside rendered prose
-(`.prose h1 { display: none }`).
+## Admin architecture
 
-## Module options and environment
+- Auth: shared password (`NUXT_CONTENT_DASHBOARD_PASSWORD`), HMAC-signed
+  httpOnly cookie, constant-time comparison.
+- API: `/api/content-dashboard/{login,logout,session,documents,...}`; all but
+  login require the session.
+- Path safety: every client path is normalised and must stay inside the content
+  directory; only `.md`, `.mdx`, `.json`, `.yml`, `.yaml` are editable.
+- Git save: the work tree is found by walking up from the content directory;
+  only the edited file is staged (`git add -- <file>`, never `-A`). If Git fails
+  the file is still saved and the API returns warnings.
+- Redeploy: after a successful push, POST to `deployHookUrl` when configured.
 
-`src/module.ts` uses `configKey: 'contentDashboard'`:
+## Conventions
 
-| Option | Default |
-|---|---|
-| `adminPath` | `/admin` |
-| `password` | `undefined` |
-| `sessionSecret` | `undefined` |
-| `uploadsDir` | `public/uploads` |
-| `maxUploadSize` | `10485760` (10MB) |
-
-`NUXT_CONTENT_DASHBOARD_PASSWORD` and `NUXT_CONTENT_DASHBOARD_SESSION_SECRET`
-are read as fallbacks for `password` / `sessionSecret`. `adminPath` is exposed
-in public runtime config; `uploadsDir` and the credentials only in private
-runtime config. The playground itself needs no environment variables.
-
-## Conventions the code follows
-
-- Vue SFCs use `<script setup lang="ts">` first, then `<template>`.
-- Data loading uses top-level `await useAsyncData('<stable-key>', () => ...)`
-  with Nuxt Content helpers: `queryCollection('content')...` and
-  `queryCollectionNavigation('content')`.
-- TypeScript style: 2-space indent, single quotes, **no semicolons**, trailing
-  commas in multiline objects (enforced by `.prettierrc`; ESLint stylistic rules
-  are off).
-- CSS class names are kebab-case with BEM-like modifiers
-  (`.side-link`, `.side-link--child`, `.title--doc`). Colours, fonts and sizes
-  come from CSS custom properties in `:root`.
-- Collections are lowercase singular names (`content`, `landing`).
+- Vue SFCs: `<script setup lang="ts">` first, then `<template>`.
+- TypeScript: 2-space indent, single quotes, no semicolons, trailing commas in
+  multiline objects.
+- Use Nuxt UI components and semantic colours (`text-muted`, `bg-default`, …),
+  never raw palette colours, for dashboard UI.
+- Keep module runtime code framework-agnostic of the playground: it must work
+  in any host app with `@nuxt/ui` and `@nuxt/content`.
 
 ## Verifying a change
 
-1. `pnpm build` completes without errors.
-2. `pnpm lint`, `pnpm typecheck` and `pnpm test` pass.
-3. `pnpm dev:build` completes without errors.
-4. `pnpm dev`, then load `/` and the affected document path; the sidebar entry
-   appears with the expected title and the page renders (HTTP 200, correct
-   `<title>`).
-5. For content changes: the file is in the right place
-   (`playground/content/<path>.md` maps to `/<path>`), frontmatter is valid
-   YAML, and internal links resolve to pages that exist.
-6. `pnpm generate` passes if the change touches navigation or links (it does
-   not pass today; see below).
-
-Done means: build, lint, typecheck and tests pass, the page is reachable in dev
-with no 404 and no console/server errors, and no generated directory (`.nuxt`,
-`dist`, `.output`, `.data`) was hand-edited.
+1. `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`.
+2. `pnpm dev`, then check `/admin` (login, edit, save) and the affected public
+   page; for content changes confirm the page renders and links resolve.
+3. `pnpm generate` must pass (it is the static deployment path).
+4. Done means all of the above pass and no generated directory was hand-edited.
 
 ## Gotchas
 
-- **`pnpm generate` fails today** (verified): prerendering fails for `/pages`,
-  `/pages/design-system` (sidebar links to directory paths with no
-  `index.md`) and `/browse` (linked from `content/homepage/index.md`, no such
-  page). `pnpm dev:build` and `pnpm dev` are fine.
-- **The `landing` collection is unused.** `playground/content/landing/*.json`
-  is indexed, but no page queries it; only the `content` collection is
-  rendered. The `/early-access`, `/hosts` and `/concept` URLs referenced inside
-  those JSON files do not exist in the app.
-- **Brand mismatch.** The playground chrome says "Nuxt CMS"; all sample
-  content is DayDeskr marketing copy.
-- **Stale design-system doc.** `playground/content/pages/design-system/ucard.md`
-  documents a `UCardFlexible` component (props, animations, Tailwind classes)
-  that does not exist anywhere in this repo.
-- **Fonts are never loaded.** `main.css` references Instrument Sans, IBM Plex
-  Mono and Archivo, but there is no `@font-face`, `@import` or font module, so
-  the browser falls back to system fonts.
-- **Sidebar limitations.** `app.vue` renders only two levels and duplicates
-  entries for index documents (e.g. `/faq` twice); deeper docs such as
-  `/pages/design-system/ucard` are not listed.
-- Generated directories are gitignored: never edit `.nuxt/`, `dist/`,
-  `.output/` or `.data/`; change the source files instead.
+- Admin writes and Git commits need a Node server with a real checkout; a
+  static deployment serves the public site read-only.
+- No Git remote is configured in this checkout yet, so saves commit locally
+  and report `pushed: false` with a warning.
+- The imported blog images point at `cms.sulcalibur.com`; those files are not
+  publicly readable, so they may not render.
+- `playground/content/landing/site-settings.json` is authored with an inline
+  `<span>` in `heroTitle`; the homepage parses that one tag rather than using
+  `v-html`.
+- Generated directories are gitignored: never edit `.nuxt/`, `.output/`,
+  `.data/` or `dist/`; change the source files instead.

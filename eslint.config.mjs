@@ -14,8 +14,9 @@ export default createConfigForNuxt({
   },
 }).append({
   // Nuxt route components are named after their routes (`index`,
-  // `[...slug]`), so the multi-word rule does not apply to pages.
-  files: ['playground/app/pages/**/*.vue'],
+  // `[...slug]`) and layouts after their slot (`default`), so the
+  // multi-word rule does not apply to them.
+  files: ['playground/app/pages/**/*.vue', 'playground/app/layouts/**/*.vue'],
   rules: {
     'vue/multi-word-component-names': 'off',
   },

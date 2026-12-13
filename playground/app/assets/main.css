@@ -1,3 +1,5 @@
+/* Public site styles. Dashboard styles live in the module. */
+
 :root {
   --paper: #f6f5f1;
   --sheet: #ffffff;
@@ -121,6 +123,10 @@ a {
   color: var(--muted);
 }
 
+.side-kicker--second {
+  margin-top: 24px;
+}
+
 .side nav {
   display: grid;
   gap: 2px;
@@ -189,67 +195,214 @@ a {
   font-size: 17px;
 }
 
-.lede strong {
-  color: var(--ink);
-}
-
-code {
+.status {
+  margin: 12px 0 0;
   font-family: var(--font-mono);
-  font-size: 0.9em;
-  padding: 1px 5px;
-  background: var(--sheet);
-  border: 1px solid var(--line);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
-/* Document list */
-.doc-list {
+.socials {
   list-style: none;
-  margin: 32px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 20px 0 0;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-transform: uppercase;
+}
+
+.socials a {
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
+.section-title {
+  margin: 48px 0 0;
+  font-family: var(--font-display);
+  font-size: 24px;
+  letter-spacing: -0.03em;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* Lists */
+.post-list,
+.micro-list {
+  list-style: none;
+  margin: 24px 0 0;
   padding: 0;
   border-top: 1px solid var(--line-strong);
 }
 
-.doc {
-  padding: 16px 0;
+.post {
+  padding: 14px 0;
   border-bottom: 1px solid var(--line);
 }
 
-.doc-link {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 24px;
+.post-link {
+  display: flex;
   align-items: baseline;
+  justify-content: space-between;
   gap: 12px;
   text-decoration: none;
 }
 
-.doc-title {
+.post-title {
   font-family: var(--font-display);
   font-weight: 700;
   font-size: 20px;
   letter-spacing: -0.03em;
 }
 
-.doc-path {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.doc-arw {
-  text-align: right;
-}
-
-.doc-link:hover .doc-title {
+.post-link:hover .post-title {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-.doc-desc {
+.post-date {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.post-desc {
   margin: 6px 0 0;
   color: var(--muted);
   font-size: 14px;
+}
+
+.tags {
+  list-style: none;
+  display: flex;
+  gap: 8px;
+  margin: 0 0 24px;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.tags a {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  text-decoration: none;
+}
+
+/* Categories */
+.category-grid {
+  list-style: none;
+  margin: 24px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.category-card {
+  display: grid;
+  gap: 6px;
+  padding: 18px;
+  border: 1px solid var(--line-strong);
+  text-decoration: none;
+  background: var(--sheet);
+}
+
+.category-card:hover {
+  background: var(--signal);
+}
+
+.category-name {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 20px;
+}
+
+.category-desc {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Photos */
+.photo-grid {
+  list-style: none;
+  margin: 24px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 16px;
+}
+
+.photo img {
+  width: 100%;
+  height: auto;
+  display: block;
+  border: 1px solid var(--line);
+}
+
+.photo-title {
+  margin: 8px 0 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+}
+
+/* Micro posts */
+.micro {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.micro-body p {
+  margin: 0 0 8px;
+}
+
+.micro-link {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+/* Search */
+.search-form {
+  margin: 24px 0 0;
+}
+
+.search-form input {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--sheet);
+  font: inherit;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Landing */
+.landing-json {
+  margin: 24px 0 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow: auto;
 }
 
 /* Prose */
@@ -270,11 +423,6 @@ code {
   display: none;
 }
 
-.prose p,
-.prose li {
-  color: var(--ink);
-}
-
 .prose a {
   text-decoration-thickness: 1.5px;
   text-underline-offset: 3px;
@@ -290,6 +438,11 @@ code {
   padding: 6px 16px;
   border-left: 3px solid var(--ink);
   color: var(--muted);
+}
+
+.prose img {
+  max-width: 100%;
+  height: auto;
 }
 
 .prose table {
@@ -313,6 +466,31 @@ code {
   text-transform: uppercase;
 }
 
+/* Dashboard tokens: the admin UI (in the module) is plain CSS on top of these. */
+:root {
+  --dash-paper: #f6f5f1;
+  --dash-sheet: #ffffff;
+  --dash-ink: #111110;
+  --dash-muted: #6b6862;
+  --dash-line: #dddcd5;
+  --dash-line-strong: #111110;
+  --dash-signal: #d9f84f;
+  --dash-success: #2f7a3e;
+  --dash-warning: #b4690e;
+  --dash-danger: #b3261e;
+  --dash-font-body: 'Instrument Sans', system-ui, -apple-system, sans-serif;
+  --dash-font-mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  --dash-font-display: 'Archivo', 'Helvetica Neue', system-ui, sans-serif;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  padding: 1px 5px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+}
+
 @media (max-width: 760px) {
   .body {
     grid-template-columns: 1fr;
@@ -325,5 +503,9 @@ code {
   }
   .main {
     padding: 24px 18px 48px;
+  }
+  .micro {
+    grid-template-columns: 1fr;
+    gap: 4px;
   }
 }
