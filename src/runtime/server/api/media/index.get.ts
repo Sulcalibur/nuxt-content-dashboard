@@ -1,10 +1,26 @@
-import { defineEventHandler } from 'h3'
-import { useRuntimeConfig } from '#imports'
+import { defineEventHandler, getQuery } from 'h3'
 import { dashboardRequireSession } from '../../utils/auth'
-import { listContentMedia } from '../../utils/documents'
+import {
+  listMedia,
+  mediaDestinationInfos,
+  resolveMediaDestination,
+} from '../../utils/media'
+import { dashboardMedia } from '../../utils/media-options'
 
 export default defineEventHandler(async (event) => {
   dashboardRequireSession(event)
-  const { contentDir } = useRuntimeConfig().contentDashboard
-  return { media: await listContentMedia(contentDir) }
+  const mediaOptions = dashboardMedia()
+
+  const destination = resolveMediaDestination(
+    mediaOptions,
+    getQuery(event).destination,
+  )
+  const listing = await listMedia(destination)
+
+  return {
+    destinations: mediaDestinationInfos(mediaOptions),
+    destination: destination.id,
+    maxSize: mediaOptions.maxSize,
+    ...listing,
+  }
 })

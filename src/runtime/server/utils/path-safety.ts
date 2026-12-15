@@ -26,7 +26,7 @@ export const MEDIA_EXTENSIONS = new Set([
   '.wav',
 ])
 
-/** Thrown for any path that is not a plain file path inside the content directory. */
+/** Thrown for any path that is not a plain file path inside its directory. */
 export class UnsafePathError extends Error {
   constructor(message: string) {
     super(message)
@@ -58,15 +58,14 @@ function realpathWherePossible(path: string): string {
 }
 
 /**
- * Validates a client-supplied path and returns its absolute location inside
- * `contentRoot`.
+ * Validates a client-supplied path and returns it normalised, relative to its
+ * directory, with forward slashes.
  *
- * Rejects null bytes, absolute paths, `..` segments, paths that resolve
- * outside the content directory (also through symlinks) and extensions that are
- * not in `extensions`.
+ * Rejects null bytes, absolute paths, `..` segments and extensions that are
+ * not in `extensions`. This is the whole check for object-storage keys; paths
+ * on disk also go through {@link assertSafeFilePath}.
  */
-function assertSafeFilePath(
-  contentRoot: string,
+export function normalizeSafePath(
   input: unknown,
   extensions: Set<string>,
   kind: string,
@@ -105,6 +104,24 @@ function assertSafeFilePath(
     )
   }
 
+  return relativePath
+}
+
+/**
+ * Validates a client-supplied path and returns its absolute location inside
+ * `contentRoot`.
+ *
+ * On top of {@link normalizeSafePath}, rejects paths that resolve outside the
+ * directory, also through symlinks.
+ */
+function assertSafeFilePath(
+  contentRoot: string,
+  input: unknown,
+  extensions: Set<string>,
+  kind: string,
+): string {
+  const relativePath = normalizeSafePath(input, extensions, kind)
+
   const root = resolve(contentRoot)
   const target = resolve(root, relativePath)
   if (target !== root && !target.startsWith(root + sep)) {
@@ -136,4 +153,9 @@ export function assertSafeMediaPath(
   input: unknown,
 ): string {
   return assertSafeFilePath(contentRoot, input, MEDIA_EXTENSIONS, 'media')
+}
+
+/** Validates a media path without touching the filesystem (object-storage keys). */
+export function normalizeMediaPath(input: unknown): string {
+  return normalizeSafePath(input, MEDIA_EXTENSIONS, 'media')
 }

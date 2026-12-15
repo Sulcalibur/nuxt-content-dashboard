@@ -1,4 +1,4 @@
-import { resolve } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import {
   addComponentsDir,
   addImportsDir,
@@ -9,6 +9,24 @@ import {
   hasNuxtModule,
   useLogger,
 } from '@nuxt/kit'
+import {
+  mediaCredentialEnvNames,
+  type MediaDestination,
+  type MediaLocalDestination,
+  type MediaOptions,
+  type MediaS3Destination,
+  type ResolvedMediaDestination,
+  type ResolvedMediaLocalDestination,
+  type ResolvedMediaOptions,
+  type ResolvedMediaS3Destination,
+} from './runtime/server/utils/media-config'
+
+export type {
+  MediaDestination,
+  MediaLocalDestination,
+  MediaOptions,
+  MediaS3Destination,
+} from './runtime/server/utils/media-config'
 
 export interface ModuleOptions {
   /**
@@ -43,14 +61,160 @@ export interface ModuleOptions {
    * @default true
    */
   gitPush: boolean
+  /**
+   * Where uploads can go. With no destinations, uploads go to `public/uploads`
+   * and are committed to Git.
+   */
+  media: MediaOptions
 }
 
 type ServerMethod = 'get' | 'post' | 'put' | 'delete'
+
+const DEFAULT_MEDIA_MAX_SIZE = 10 * 1024 * 1024
+
+const DEFAULT_MEDIA_DESTINATION: MediaLocalDestination = {
+  id: 'uploads',
+  label: 'Uploads',
+  driver: 'local',
+  dir: 'public/uploads',
+}
+
+const DESTINATION_ID = /^\w[\w-]{0,39}$/
 
 function normalizeAdminPath(adminPath: string): string {
   const withLeadingSlash = adminPath.startsWith('/') ? adminPath : `/${adminPath}`
   if (withLeadingSlash.length <= 1) return withLeadingSlash
   return withLeadingSlash.replace(/\/+$/, '')
+}
+
+function toPosix(path: string): string {
+  return path.split(sep).join('/')
+}
+
+/** A site-relative URL prefix with no trailing slash; `/` stays `/`. */
+function urlPrefix(value: string): string {
+  const trimmed = value.trim().replace(/\/+$/, '')
+  if (!trimmed) return '/'
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`
+}
+
+/** The URL a directory inside `public/` is served from, or null when it is elsewhere. */
+function derivePublicPath(rootDir: string, dir: string): string | null {
+  const relativePath = toPosix(relative(resolve(rootDir, 'public'), dir))
+  if (relativePath.startsWith('..') || isAbsolute(relativePath)) return null
+  return urlPrefix(relativePath ? `/${relativePath}` : '/')
+}
+
+function mediaConfigError(destination: MediaDestination, problem: string): Error {
+  return new Error(
+    `contentDashboard.media.destinations: "${destination.id}" ${problem}`,
+  )
+}
+
+function resolveLocalDestination(
+  rootDir: string,
+  destination: MediaLocalDestination,
+): ResolvedMediaLocalDestination {
+  const dir = resolve(rootDir, destination.dir)
+  const publicPath = destination.publicPath
+    ? urlPrefix(destination.publicPath)
+    : derivePublicPath(rootDir, dir)
+  if (publicPath === null) {
+    throw mediaConfigError(
+      destination,
+      `writes to ${dir}, which is outside ${resolve(rootDir, 'public')}. Move it under public/ or set publicPath to the URL prefix it is served from.`,
+    )
+  }
+  return {
+    id: destination.id,
+    label: destination.label || destination.id,
+    driver: 'local',
+    dir,
+    publicPath,
+    git: destination.git ?? true,
+  }
+}
+
+function resolveS3Destination(
+  destination: MediaS3Destination,
+): ResolvedMediaS3Destination {
+  const bucket = destination.bucket?.trim()
+  if (!bucket) throw mediaConfigError(destination, 'needs a bucket.')
+
+  const publicUrl = destination.publicUrl?.trim().replace(/\/+$/, '')
+  if (!publicUrl) {
+    throw mediaConfigError(
+      destination,
+      'needs publicUrl, the base URL its objects are served from (an R2 custom domain, a CDN or an S3 website URL).',
+    )
+  }
+
+  const endpoint = destination.endpoint?.trim().replace(/\/+$/, '') || null
+  const region = destination.region?.trim() || (endpoint ? 'auto' : '')
+  if (!region) {
+    throw mediaConfigError(
+      destination,
+      'needs a region. Cloudflare R2 uses region "auto" with an endpoint.',
+    )
+  }
+
+  return {
+    id: destination.id,
+    label: destination.label || destination.id,
+    driver: 's3',
+    bucket,
+    prefix: (destination.prefix ?? '').replace(/^\/+|\/+$/g, ''),
+    endpoint,
+    region,
+    publicUrl,
+    forcePathStyle: destination.forcePathStyle,
+    accessKeyId: destination.accessKeyId,
+    secretAccessKey: destination.secretAccessKey,
+  }
+}
+
+/**
+ * Fills in the media defaults and resolves every destination. Exported so the
+ * rules can be tested without a Nuxt build.
+ */
+export function resolveMediaOptions(
+  media: MediaOptions | undefined,
+  rootDir: string,
+): ResolvedMediaOptions {
+  const destinations =
+    media?.destinations?.length ? media.destinations : [DEFAULT_MEDIA_DESTINATION]
+  const maxSize = media?.maxSize ?? DEFAULT_MEDIA_MAX_SIZE
+  if (!Number.isInteger(maxSize) || maxSize <= 0) {
+    throw new Error(
+      'contentDashboard.media.maxSize must be a whole number of bytes.',
+    )
+  }
+
+  const ids = new Set<string>()
+  const resolved = destinations.map((destination): ResolvedMediaDestination => {
+    if (!destination?.id || !DESTINATION_ID.test(destination.id)) {
+      throw new Error(
+        `contentDashboard.media.destinations: "${destination?.id}" is not a valid id. Use letters, digits, "-" and "_", starting with a letter or digit.`,
+      )
+    }
+    if (ids.has(destination.id)) {
+      throw mediaConfigError(destination, 'is used by more than one destination.')
+    }
+    ids.add(destination.id)
+
+    if (destination.driver === 'local') {
+      return resolveLocalDestination(rootDir, destination)
+    }
+    if (destination.driver === 's3') {
+      return resolveS3Destination(destination)
+    }
+    throw mediaConfigError(
+      destination,
+      `has an unknown driver "${String((destination as { driver?: unknown }).driver)}". Use "local" or "s3".`,
+    )
+  })
+
+  return { destinations: resolved, maxSize }
 }
 
 export default defineNuxtModule<ModuleOptions>({
@@ -65,6 +229,9 @@ export default defineNuxtModule<ModuleOptions>({
     sessionSecret: undefined,
     deployHookUrl: undefined,
     gitPush: true,
+    // Resolved in setup: an array default would be concatenated with the
+    // user's destinations instead of replaced.
+    media: { destinations: [], maxSize: DEFAULT_MEDIA_MAX_SIZE },
   },
   setup(options, nuxt) {
     const logger = useLogger('nuxt-content-dashboard')
@@ -72,6 +239,7 @@ export default defineNuxtModule<ModuleOptions>({
 
     const adminPath = normalizeAdminPath(options.adminPath)
     const contentDir = resolve(nuxt.options.rootDir, options.contentDir)
+    const media = resolveMediaOptions(options.media, nuxt.options.rootDir)
 
     // Read the env vars here as well as through runtimeConfig so they also
     // apply at build time (module setup does not run through the runtime
@@ -88,10 +256,10 @@ export default defineNuxtModule<ModuleOptions>({
       adminPath,
     }
 
-    // Private: never exposed to the client. contentDir is a server filesystem
-    // path; password, sessionSecret and deployHookUrl are server-only
-    // credentials. The matching NUXT_CONTENT_DASHBOARD_* env vars override
-    // these at runtime.
+    // Private: never exposed to the client. contentDir and the media
+    // destinations are server filesystem paths and bucket settings; password,
+    // sessionSecret and deployHookUrl are server-only credentials. The
+    // matching NUXT_CONTENT_DASHBOARD_* env vars override these at runtime.
     nuxt.options.runtimeConfig.contentDashboard = {
       adminPath,
       contentDir,
@@ -99,12 +267,23 @@ export default defineNuxtModule<ModuleOptions>({
       gitPush: options.gitPush,
       password,
       sessionSecret,
+      media,
     }
 
     if (!password) {
       logger.warn(
         'No dashboard password is set. Set NUXT_CONTENT_DASHBOARD_PASSWORD (or the password option), otherwise the admin login rejects every request.',
       )
+    }
+
+    for (const destination of media.destinations) {
+      if (destination.driver !== 's3') continue
+      const env = mediaCredentialEnvNames(destination.id)
+      if (!destination.accessKeyId && !process.env[env.accessKeyId]) {
+        logger.warn(
+          `Media destination "${destination.id}" has no credentials. Set ${env.accessKeyId} and ${env.secretAccessKey}.`,
+        )
+      }
     }
 
     // The admin UI is built from Nuxt UI components; a host without it still

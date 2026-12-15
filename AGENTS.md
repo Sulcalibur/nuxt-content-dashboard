@@ -10,13 +10,16 @@ before assuming it.
 a Nuxt Content app. The dashboard is mounted at `/admin` (configurable), lists
 and edits the Markdown/JSON documents under the app's content directory, and
 saves through Git: it writes the file, commits it, pushes when a remote is
-configured, then optionally pings a deploy hook.
+configured, then optionally pings a deploy hook. Uploads go to media
+destinations: folders under `public/`, or S3-compatible buckets such as
+Cloudflare R2.
 
 `playground/` is a demo Nuxt app using the module. Its content is an import of
 the Sulcalibur Directus site.
 
-Read `docs/SPEC.md` for the agreed scope and `docs/BRIEF.md` for the original
-project brief.
+Read `docs/SPEC.md` for the agreed scope and work stream, `docs/BRIEF.md` for
+the original project brief, and `docs/decisions/DECISION-LOG.md` for why things
+are the way they are.
 
 ## Stack
 
@@ -24,6 +27,8 @@ project brief.
 - `@nuxt/content` `^3.17.0` for the content layer and `better-sqlite3` as its
   local SQLite driver.
 - `@nuxt/ui` v4 for the dashboard UI (Tailwind CSS based).
+- `@aws-sdk/client-s3` as a dependency, imported dynamically by the S3 media
+  driver so it stays out of the server bundle until an S3 destination is used.
 - Playground extras: `@nuxtjs/seo`, `@nuxt/fonts`, `@nuxt/image`.
 - pnpm (`pnpm-lock.yaml`), TypeScript 5.9 (pinned: newer majors are not yet
   supported by vue-tsc/typescript-eslint), Vitest, ESLint + Prettier.
@@ -32,13 +37,14 @@ project brief.
 
 | Command | What it does |
 |---|---|
-| `pnpm install` | Install deps; `postinstall` runs `nuxt prepare` |
+| `pnpm install` | Install deps (the package has no lifecycle scripts) |
 | `pnpm dev` | Dev server for the playground on http://localhost:3000 |
 | `pnpm dev:build` | SSR build of the playground |
+| `pnpm dev:prepare` | Write the module's `.nuxt` types (`nuxt-module-build prepare`) |
 | `pnpm generate` | Static generation of the playground (verified passing) |
 | `pnpm build` | Build the module into `dist/` |
 | `pnpm lint` / `pnpm lint:fix` | ESLint / ESLint with fixes |
-| `pnpm typecheck` | `vue-tsc --noEmit` |
+| `pnpm typecheck` | `nuxt-module-build prepare`, then `vue-tsc --noEmit` |
 | `pnpm test` | Vitest unit tests |
 
 The dashboard needs a password. For local dev:
@@ -59,14 +65,14 @@ Optional: `NUXT_CONTENT_DASHBOARD_SESSION_SECRET`,
 | `src/runtime/app/components/` | Admin UI components (shell, document tree, save status) |
 | `src/runtime/app/composables/` | Typed API client |
 | `src/runtime/server/api/` | Admin API handlers under `/api/content-dashboard` |
-| `src/runtime/server/utils/` | Session auth, path safety, document IO, Git/deploy |
+| `src/runtime/server/utils/` | Session auth, path safety, document IO, Git/deploy, media destinations and drivers |
 | `playground/app/` | Demo public site (pages, layout, styles) |
 | `playground/content/` | Imported content: `blog/`, `categories/`, `photos/`, `micro-posts/`, `landing/` |
-| `playground/public/uploads/` | Imported/uploaded assets |
+| `playground/public/uploads/` | Imported/uploaded assets (the default media destination) |
 | `playground/content.config.ts` | Content collections and schemas |
 | `playground/nuxt.config.ts` | Playground config (registers the module) |
 | `test/` | Vitest unit tests |
-| `docs/SPEC.md`, `docs/BRIEF.md` | Scope and background |
+| `docs/SPEC.md`, `docs/BRIEF.md`, `docs/decisions/DECISION-LOG.md` | Scope and work stream, background, decisions |
 | `.data/`, `.nuxt/`, `.output/`, `dist/` | Generated, gitignored |
 
 ## Content model (playground)
@@ -95,6 +101,11 @@ column). Page collections do have `path`, `title`, etc.
 - Git save: the work tree is found by walking up from the content directory;
   only the edited file is staged (`git add -- <file>`, never `-A`). If Git fails
   the file is still saved and the API returns warnings.
+- Media: uploads go to `contentDashboard.media.destinations`; the first is the
+  default. A `local` destination is a folder (usually under `public/`) whose
+  uploads are committed; an `s3` destination is an S3-compatible bucket (R2
+  first) whose uploads are not. `utils/media.ts` holds the drivers,
+  `utils/media-path.ts` and `utils/media-config.ts` are pure and unit tested.
 - Redeploy: after a successful push, POST to `deployHookUrl` when configured.
 
 ## Conventions
@@ -119,6 +130,15 @@ column). Page collections do have `path`, `title`, etc.
 
 - Admin writes and Git commits need a Node server with a real checkout; a
   static deployment serves the public site read-only.
+- Media never goes to `content/`: Nuxt Content does not serve that directory, so
+  a file there 404s on the site. The default destination is `public/uploads`.
+- The root `tsconfig.json` extends `.nuxt/tsconfig.json`, which
+  `nuxt-module-build prepare` generates. After changing what the module writes
+  to `runtimeConfig`, run `pnpm dev:prepare` (or `pnpm typecheck`, which runs
+  it) or the types stay stale. Nuxt widens unions in those types, so the media
+  options are asserted once, in `utils/media-options.ts`.
+- SVG uploads are served from the site's own origin and can carry scripts;
+  sanitising them is a planned polish item (see `docs/SPEC.md`).
 - No Git remote is configured in this checkout yet, so saves commit locally
   and report `pushed: false` with a warning.
 - The imported blog images point at `cms.sulcalibur.com`; those files are not

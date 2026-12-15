@@ -68,7 +68,8 @@ Added on 2026-12-15:
   a 409 instead of overwriting.
 - Rate-limited sign-in, same-origin writes, path safety (no `..`, absolute paths,
   null bytes, symlink escapes or unknown extensions).
-- Media library writing to `content/` (replaced in phase 1).
+- Media library with configurable destinations: folders under `public/`
+  (committed to Git) or S3-compatible buckets such as Cloudflare R2.
 - Vitest unit tests and a GitHub Actions workflow (lint, typecheck, test, build,
   generate).
 

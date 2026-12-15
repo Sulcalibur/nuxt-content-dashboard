@@ -34,9 +34,31 @@ export interface ContentSearchMatch {
   text: string
 }
 
+export interface ContentMediaDestination {
+  id: string
+  label: string
+  driver: 'local' | 's3'
+  /** Used when no destination is chosen. */
+  default: boolean
+}
+
 export interface ContentMediaFile {
+  /** Path inside the destination. */
   path: string
+  /** Public URL to use in Markdown. */
+  url: string
   size: number
+  modified: string | null
+}
+
+export interface ContentMediaListing {
+  destinations: ContentMediaDestination[]
+  /** The destination the files belong to. */
+  destination: string
+  /** Largest upload accepted, in bytes. */
+  maxSize: number
+  media: ContentMediaFile[]
+  truncated: boolean
 }
 
 const API_BASE = '/api/content-dashboard'
@@ -104,24 +126,37 @@ export function useContentDashboardApi() {
         `${API_BASE}/search`,
         { query: { q: query } },
       ),
-    listMedia: () =>
-      $fetch<{ media: ContentMediaFile[] }>(`${API_BASE}/media`),
-    deleteMedia: (path: string) =>
-      $fetch(`${API_BASE}/media`, { method: 'DELETE', query: { path } }),
+    listMedia: (destination?: string) =>
+      $fetch<ContentMediaListing>(`${API_BASE}/media`, {
+        query: destination ? { destination } : undefined,
+      }),
+    deleteMedia: (destination: string, path: string) =>
+      $fetch(`${API_BASE}/media`, {
+        method: 'DELETE',
+        query: { destination, path },
+      }),
     /** Collection and schema fields for a document (needs @nuxt/content). */
     getSchema: (path: string) =>
       $fetch<{ collection: string | null; fields: Record<string, string> }>(
         `${API_BASE}/schema`,
         { query: { path } },
       ),
-    uploadMedia: (file: File, directory = '') => {
+    uploadMedia: (
+      file: File,
+      options: { destination: string; directory?: string },
+    ) => {
       const body = new FormData()
       body.append('file', file)
-      if (directory) body.append('directory', directory)
-      return $fetch<ContentDashboardSaveResult & { path: string; size: number }>(
-        `${API_BASE}/media`,
-        { method: 'POST', body },
-      )
+      body.append('destination', options.destination)
+      if (options.directory) body.append('directory', options.directory)
+      return $fetch<
+        ContentDashboardSaveResult & {
+          destination: string
+          path: string
+          url: string
+          size: number
+        }
+      >(`${API_BASE}/media`, { method: 'POST', body })
     },
   }
 }

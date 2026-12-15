@@ -6,7 +6,7 @@ import {
   addServerHandler,
   extendPages,
 } from '@nuxt/kit'
-import module, { type ModuleOptions } from '../src/module'
+import module, { resolveMediaOptions, type ModuleOptions } from '../src/module'
 
 // The module only needs Nuxt's context for registration helpers, so replace
 // those with spies: the tests then check what would be registered without
@@ -28,6 +28,7 @@ const defaults: ModuleOptions = {
   adminPath: '/admin',
   contentDir: 'content',
   gitPush: true,
+  media: { destinations: [], maxSize: 10 * 1024 * 1024 },
 }
 
 // `getMeta`/`getOptions` are optional on the NuxtModule type but always
@@ -97,6 +98,19 @@ describe('nuxt-content-dashboard module', () => {
       adminPath: '/cms',
       contentDir: '/virtual/app/content',
       gitPush: true,
+      media: {
+        maxSize: 10 * 1024 * 1024,
+        destinations: [
+          {
+            id: 'uploads',
+            label: 'Uploads',
+            driver: 'local',
+            dir: '/virtual/app/public/uploads',
+            publicPath: '/uploads',
+            git: true,
+          },
+        ],
+      },
     })
   })
 
@@ -187,5 +201,182 @@ describe('nuxt-content-dashboard module', () => {
       'post /api/content-dashboard/documents/**:path',
       'get /api/content-dashboard/schema',
     ])
+  })
+})
+
+describe('resolveMediaOptions', () => {
+  const root = '/virtual/app'
+
+  it('defaults to public/uploads, committed to Git', () => {
+    const expected = {
+      maxSize: 10 * 1024 * 1024,
+      destinations: [
+        {
+          id: 'uploads',
+          label: 'Uploads',
+          driver: 'local',
+          dir: '/virtual/app/public/uploads',
+          publicPath: '/uploads',
+          git: true,
+        },
+      ],
+    }
+    expect(resolveMediaOptions(undefined, root)).toEqual(expected)
+    expect(resolveMediaOptions({ destinations: [] }, root)).toEqual(expected)
+  })
+
+  it('derives the public path of a folder inside public/', () => {
+    const { destinations } = resolveMediaOptions(
+      {
+        destinations: [
+          { id: 'root', label: 'Root', driver: 'local', dir: 'public' },
+          {
+            id: 'img',
+            label: 'Images',
+            driver: 'local',
+            dir: 'public/images',
+            git: false,
+          },
+        ],
+      },
+      root,
+    )
+    expect(destinations[0]).toMatchObject({
+      dir: '/virtual/app/public',
+      publicPath: '/',
+      git: true,
+    })
+    expect(destinations[1]).toMatchObject({
+      dir: '/virtual/app/public/images',
+      publicPath: '/images',
+      git: false,
+    })
+  })
+
+  it('uses an explicit public path for a folder outside public/', () => {
+    const { destinations } = resolveMediaOptions(
+      {
+        destinations: [
+          {
+            id: 'assets',
+            label: 'Assets',
+            driver: 'local',
+            dir: 'assets/img',
+            publicPath: 'media/',
+          },
+        ],
+      },
+      root,
+    )
+    expect(destinations[0]).toMatchObject({
+      dir: '/virtual/app/assets/img',
+      publicPath: '/media',
+    })
+  })
+
+  it('refuses a folder outside public/ with no public path', () => {
+    expect(() =>
+      resolveMediaOptions(
+        {
+          destinations: [
+            { id: 'assets', label: 'Assets', driver: 'local', dir: 'assets' },
+          ],
+        },
+        root,
+      ),
+    ).toThrow(/outside/)
+  })
+
+  it('fills in an S3 destination', () => {
+    const { destinations } = resolveMediaOptions(
+      {
+        destinations: [
+          {
+            id: 'r2',
+            label: 'R2',
+            driver: 's3',
+            bucket: ' site-media ',
+            prefix: '/images/',
+            endpoint: 'https://account.r2.cloudflarestorage.com/',
+            publicUrl: 'https://media.example.com/',
+          },
+        ],
+      },
+      root,
+    )
+    expect(destinations[0]).toEqual({
+      id: 'r2',
+      label: 'R2',
+      driver: 's3',
+      bucket: 'site-media',
+      prefix: 'images',
+      endpoint: 'https://account.r2.cloudflarestorage.com',
+      region: 'auto',
+      publicUrl: 'https://media.example.com',
+      forcePathStyle: undefined,
+      accessKeyId: undefined,
+      secretAccessKey: undefined,
+    })
+  })
+
+  it('requires a region for Amazon S3, which has no endpoint', () => {
+    const destination = {
+      id: 'aws',
+      label: 'AWS',
+      driver: 's3' as const,
+      bucket: 'b',
+      publicUrl: 'https://b.s3.eu-west-1.amazonaws.com',
+    }
+    expect(() =>
+      resolveMediaOptions({ destinations: [destination] }, root),
+    ).toThrow(/region/)
+    expect(
+      resolveMediaOptions(
+        { destinations: [{ ...destination, region: 'eu-west-1' }] },
+        root,
+      ).destinations[0],
+    ).toMatchObject({ endpoint: null, region: 'eu-west-1' })
+  })
+
+  it.each([
+    [
+      'a missing bucket',
+      { id: 'r2', label: 'R2', driver: 's3', publicUrl: 'https://m.example.com' },
+      /bucket/,
+    ],
+    [
+      'a missing public URL',
+      { id: 'r2', label: 'R2', driver: 's3', bucket: 'b' },
+      /publicUrl/,
+    ],
+    ['an unknown driver', { id: 'x', label: 'X', driver: 'ftp' }, /driver/],
+    [
+      'an invalid id',
+      { id: 'has space', label: 'X', driver: 'local', dir: 'public/x' },
+      /not a valid id/,
+    ],
+  ])('rejects %s', (_label, destination, message) => {
+    expect(() =>
+      resolveMediaOptions({ destinations: [destination as never] }, root),
+    ).toThrow(message)
+  })
+
+  it('rejects duplicate ids', () => {
+    expect(() =>
+      resolveMediaOptions(
+        {
+          destinations: [
+            { id: 'a', label: 'A', driver: 'local', dir: 'public/a' },
+            { id: 'a', label: 'B', driver: 'local', dir: 'public/b' },
+          ],
+        },
+        root,
+      ),
+    ).toThrow(/more than one/)
+  })
+
+  it('rejects a max size that is not a whole number of bytes', () => {
+    expect(() => resolveMediaOptions({ maxSize: 0 }, root)).toThrow(/maxSize/)
+    expect(() => resolveMediaOptions({ maxSize: 1.5 }, root)).toThrow(/maxSize/)
   })
 })

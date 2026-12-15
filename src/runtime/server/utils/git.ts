@@ -88,6 +88,11 @@ function emptyResult(): ContentGitResult {
   }
 }
 
+/** The Git outcome of a change that is not in the repository, such as an object-storage upload. */
+export function noGitChange(): ContentGitResult {
+  return emptyResult()
+}
+
 interface CommitOptions {
   /** Existing paths to stage with `git add`. */
   add?: string[]

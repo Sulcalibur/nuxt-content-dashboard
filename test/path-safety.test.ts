@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   assertSafeDocumentPath,
+  assertSafeMediaPath,
+  normalizeMediaPath,
   UnsafePathError,
 } from '../src/runtime/server/utils/path-safety'
 
@@ -64,5 +66,36 @@ describe('assertSafeDocumentPath', () => {
     writeFileSync(join(root, 'blog', 'real.md'), '# Real')
     symlinkSync(join(root, 'blog', 'real.md'), join(root, 'alias.md'))
     expect(assertSafeDocumentPath(root, 'alias.md')).toBe(join(root, 'alias.md'))
+  })
+})
+
+describe('media paths', () => {
+  it('normalises a path without touching the filesystem', () => {
+    expect(normalizeMediaPath('./photos//cat.PNG')).toBe('photos/cat.PNG')
+    expect(normalizeMediaPath('photos\\cat.png')).toBe('photos/cat.png')
+  })
+
+  it.each([
+    ['parent traversal', '../cat.png'],
+    ['absolute path', '/etc/passwd.png'],
+    ['null byte', 'cat\0.png'],
+    ['disallowed extension', 'cat.exe'],
+    ['missing extension', 'png'],
+    ['empty path', ''],
+  ])('rejects %s', (_label, path) => {
+    expect(() => normalizeMediaPath(path)).toThrow(UnsafePathError)
+  })
+
+  it('resolves a media path inside a directory', () => {
+    expect(assertSafeMediaPath(root, 'photos/cat.png')).toBe(
+      join(root, 'photos/cat.png'),
+    )
+  })
+
+  it('rejects a media path that escapes through a symlink', () => {
+    symlinkSync(outside, join(root, 'media-link'))
+    expect(() => assertSafeMediaPath(root, 'media-link/cat.png')).toThrow(
+      UnsafePathError,
+    )
   })
 })

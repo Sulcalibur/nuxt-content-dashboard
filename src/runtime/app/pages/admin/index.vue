@@ -11,7 +11,7 @@ import {
   useRuntimeConfig,
   useSeoMeta,
 } from '#imports'
-import type { ContentDashboardSaveResult, ContentMediaFile } from '../../composables/useContentDashboardApi'
+import type { ContentDashboardSaveResult, ContentMediaDestination, ContentMediaFile } from '../../composables/useContentDashboardApi'
 import { contentDashboardErrorMessage, formatBytes, useContentDashboardApi } from '../../composables/useContentDashboardApi'
 
 definePageMeta({ layout: false })
@@ -377,9 +377,21 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
 
 const mediaOpen = ref(false)
 const mediaFiles = ref<ContentMediaFile[]>([])
+const mediaDestinations = ref<ContentMediaDestination[]>([])
+const mediaDestination = ref('')
+const mediaFolder = ref('')
+const mediaMaxSize = ref(0)
+const mediaTruncated = ref(false)
 const mediaPending = ref(false)
 const mediaError = ref('')
 const mediaInput = ref<HTMLInputElement | null>(null)
+
+const mediaDestinationItems = computed(() =>
+  mediaDestinations.value.map((destination) => ({
+    label: destination.label,
+    value: destination.id,
+  })),
+)
 
 const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg'])
 
@@ -392,7 +404,12 @@ async function refreshMedia() {
   mediaPending.value = true
   mediaError.value = ''
   try {
-    mediaFiles.value = (await api.listMedia()).media
+    const listing = await api.listMedia(mediaDestination.value || undefined)
+    mediaDestinations.value = listing.destinations
+    mediaDestination.value = listing.destination
+    mediaFiles.value = listing.media
+    mediaMaxSize.value = listing.maxSize
+    mediaTruncated.value = listing.truncated
   } catch (cause) {
     mediaError.value = contentDashboardErrorMessage(cause)
   } finally {
@@ -411,7 +428,10 @@ async function onMediaPicked(event: Event) {
   input.value = ''
   for (const file of files) {
     try {
-      await api.uploadMedia(file)
+      await api.uploadMedia(file, {
+        destination: mediaDestination.value,
+        directory: mediaFolder.value.trim(),
+      })
     } catch (cause) {
       mediaError.value = contentDashboardErrorMessage(cause)
     }
@@ -419,18 +439,25 @@ async function onMediaPicked(event: Event) {
   await refreshMedia()
 }
 
-function insertMedia(path: string) {
-  const name = path.slice(path.lastIndexOf('/') + 1)
-  content.value = `${content.value.replace(/\s*$/, '')}\n\n![${name}](/${path})\n`
+function insertMedia(file: ContentMediaFile) {
+  const name = file.path.slice(file.path.lastIndexOf('/') + 1)
+  content.value = `${content.value.replace(/\s*$/, '')}\n\n![${name}](${file.url})\n`
   mediaOpen.value = false
   editorTab.value = 'edit'
 }
 
-async function deleteMedia(path: string) {
-  if (!window.confirm(`Delete ${path}? The deletion is committed to Git.`)) return
+async function deleteMedia(file: ContentMediaFile) {
+  const driver = mediaDestinations.value.find(
+    (destination) => destination.id === mediaDestination.value,
+  )?.driver
+  const note =
+    driver === 's3'
+      ? 'The file is deleted from the bucket.'
+      : 'The deletion is committed to Git.'
+  if (!window.confirm(`Delete ${file.path}? ${note}`)) return
   mediaError.value = ''
   try {
-    await api.deleteMedia(path)
+    await api.deleteMedia(mediaDestination.value, file.path)
   } catch (cause) {
     mediaError.value = contentDashboardErrorMessage(cause)
   }
@@ -732,28 +759,46 @@ async function logout() {
     </UModal>
 
     <!-- Media library -->
-    <UModal v-model:open="mediaOpen" title="Media library" description="Images and files in the content directory.">
+    <UModal v-model:open="mediaOpen" title="Media library" description="Upload files and insert them into the document.">
       <template #body>
         <UAlert v-if="mediaError" color="error" variant="soft" icon="i-lucide-triangle-alert" :title="mediaError" class="mb-3" />
-        <div class="mb-3 flex items-center gap-2">
+        <div class="mb-2 flex flex-wrap items-center gap-2">
           <input ref="mediaInput" type="file" multiple class="hidden" @change="onMediaPicked">
           <UButton icon="i-lucide-upload" label="Upload files" size="sm" :loading="mediaPending" @click="mediaInput?.click()" />
-          <p class="text-xs text-muted">Images, PDF and media, up to 10 MB each.</p>
+          <USelect
+            v-if="mediaDestinationItems.length > 1"
+            v-model="mediaDestination"
+            :items="mediaDestinationItems"
+            size="sm"
+            class="w-44"
+            aria-label="Destination"
+            @update:model-value="refreshMedia"
+          />
+          <UInput
+            v-model="mediaFolder"
+            placeholder="Folder (optional)"
+            size="sm"
+            class="w-40"
+            aria-label="Folder inside the destination"
+            autocomplete="off"
+          />
         </div>
+        <p v-if="mediaMaxSize" class="mb-3 text-xs text-muted">Images, PDF and media, up to {{ formatBytes(mediaMaxSize) }} each.</p>
         <p v-if="mediaPending" class="text-sm text-muted">Loading media…</p>
-        <p v-else-if="!mediaFiles.length" class="text-sm text-muted">No media files yet.</p>
+        <p v-else-if="!mediaFiles.length" class="text-sm text-muted">No media files here yet.</p>
         <ul v-else class="max-h-[50dvh] space-y-1 overflow-auto">
           <li v-for="file in mediaFiles" :key="file.path" class="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-elevated">
-            <img v-if="isImage(file.path)" :src="`/${file.path}`" alt="" class="size-9 shrink-0 rounded border border-default object-cover">
+            <img v-if="isImage(file.path)" :src="file.url" alt="" class="size-9 shrink-0 rounded border border-default object-cover">
             <UIcon v-else name="i-lucide-file" class="size-5 shrink-0 text-muted" aria-hidden="true" />
             <div class="min-w-0 flex-1">
               <p class="truncate font-mono text-xs">{{ file.path }}</p>
               <p class="text-[10px] text-dimmed">{{ formatBytes(file.size) }}</p>
             </div>
-            <UButton icon="i-lucide-corner-down-left" label="Insert" size="xs" color="neutral" variant="ghost" :disabled="!selectedPath" @click="insertMedia(file.path)" />
-            <UButton icon="i-lucide-trash-2" size="xs" color="error" variant="ghost" :aria-label="`Delete ${file.path}`" @click="deleteMedia(file.path)" />
+            <UButton icon="i-lucide-corner-down-left" label="Insert" size="xs" color="neutral" variant="ghost" :disabled="!selectedPath" @click="insertMedia(file)" />
+            <UButton icon="i-lucide-trash-2" size="xs" color="error" variant="ghost" :aria-label="`Delete ${file.path}`" @click="deleteMedia(file)" />
           </li>
         </ul>
+        <p v-if="mediaTruncated" class="mt-2 text-xs text-muted">Only the first 10,000 files are listed.</p>
       </template>
     </UModal>
 

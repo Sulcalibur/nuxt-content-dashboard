@@ -1,19 +1,21 @@
+import { join } from 'node:path'
 import { createError, defineEventHandler, readMultipartFormData } from 'h3'
 import { useRuntimeConfig } from '#imports'
 import { dashboardRequireSession } from '../../utils/auth'
+import { commitContentChange, noGitChange } from '../../utils/git'
 import {
-  safeMediaPath,
-  toContentPath,
-  writeContentMedia,
-} from '../../utils/documents'
-import { commitContentChange } from '../../utils/git'
-
-/** Uploads are capped independently of the content directory's disk space. */
-const MAX_MEDIA_SIZE = 10 * 1024 * 1024
+  mediaExists,
+  resolveMediaDestination,
+  uploadMedia,
+} from '../../utils/media'
+import { dashboardMedia } from '../../utils/media-options'
+import { sanitizeMediaName, uniqueMediaPath } from '../../utils/media-path'
+import { UnsafePathError, normalizeMediaPath } from '../../utils/path-safety'
 
 export default defineEventHandler(async (event) => {
   dashboardRequireSession(event)
-  const { contentDir, gitPush, deployHookUrl } = useRuntimeConfig().contentDashboard
+  const mediaOptions = dashboardMedia()
+  const { gitPush, deployHookUrl } = useRuntimeConfig().contentDashboard
 
   const parts = await readMultipartFormData(event)
   const file = parts?.find((part) => part.name === 'file' && part.filename)
@@ -24,33 +26,67 @@ export default defineEventHandler(async (event) => {
       message: 'Attach a file in the "file" field.',
     })
   }
-  if (file.data.length > MAX_MEDIA_SIZE) {
+
+  const field = (name: string): string =>
+    parts?.find((part) => part.name === name)?.data?.toString('utf8') ?? ''
+  const destination = resolveMediaDestination(
+    mediaOptions,
+    field('destination') || undefined,
+  )
+  const directory = field('directory').replace(/^\/+|\/+$/g, '')
+
+  // Uploads are capped independently of the destination's free space.
+  const { maxSize } = mediaOptions
+  if (file.data.length > maxSize) {
     throw createError({
       statusCode: 413,
       statusMessage: 'Payload Too Large',
-      message: 'Media files are limited to 10 MB.',
+      message: `Media files are limited to ${Math.round(maxSize / 1024 / 1024)} MB.`,
     })
   }
 
-  const directory = (parts?.find((part) => part.name === 'directory')?.data ?? '')
-    .toString('utf8')
-    .replace(/^\/+|\/+$/g, '')
-  // A client filename may carry a path; keep only its last segment.
-  const name = file.filename.split(/[\\/]/).filter(Boolean).at(-1) ?? ''
-  const filePath = safeMediaPath(
-    contentDir,
-    [directory, name].filter(Boolean).join('/'),
-  )
+  // Validate before looking for a free name: the directory comes from the
+  // client, and only the file name is changed afterwards.
+  let path: string
+  try {
+    path = normalizeMediaPath(
+      [directory, sanitizeMediaName(file.filename)].filter(Boolean).join('/'),
+    )
+  } catch (error) {
+    if (!(error instanceof UnsafePathError)) throw error
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Bad Request',
+      message: error.message,
+    })
+  }
 
-  await writeContentMedia(filePath, file.data)
-  const relativePath = toContentPath(contentDir, filePath)
-  const gitResult = await commitContentChange({
-    contentDir,
-    filePath,
-    message: `content: upload ${relativePath}`,
-    gitPush,
-    deployHookUrl,
+  const uniquePath = await uniqueMediaPath(path, (candidate) =>
+    mediaExists(destination, candidate),
+  )
+  const uploaded = await uploadMedia(destination, {
+    path: uniquePath,
+    data: file.data,
   })
 
-  return { saved: true, path: relativePath, size: file.data.length, ...gitResult }
+  // Object storage is not in the repository, so only local destinations commit.
+  const gitResult =
+    destination.driver === 'local' && destination.git
+      ? await commitContentChange({
+          contentDir: destination.dir,
+          filePath: join(destination.dir, uniquePath),
+          message: `content: upload ${uniquePath}`,
+          gitPush,
+          deployHookUrl,
+        })
+      : noGitChange()
+
+  return {
+    saved: true,
+    destination: destination.id,
+    path: uploaded.path,
+    url: uploaded.url,
+    size: uploaded.size,
+    ...gitResult,
+  }
 })

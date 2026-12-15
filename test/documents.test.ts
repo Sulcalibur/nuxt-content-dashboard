@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   listContentDocuments,
-  listContentMedia,
   searchContentDocuments,
 } from '../src/runtime/server/utils/documents'
 import {
@@ -17,10 +16,9 @@ import { contentVersion } from '../src/runtime/server/utils/version'
 function contentDir(): string {
   const root = mkdtempSync(join(tmpdir(), 'content-dashboard-content-'))
   mkdirSync(join(root, 'blog'), { recursive: true })
-  mkdirSync(join(root, 'images'), { recursive: true })
   writeFileSync(join(root, 'blog', 'hello.md'), '# Hello\n\nA small world.\n')
   writeFileSync(join(root, 'blog', 'other.md'), 'Nothing to see.\n')
-  writeFileSync(join(root, 'images', 'dot.png'), Buffer.from([0x89, 0x50, 0x4E, 0x47]))
+  writeFileSync(join(root, 'blog', 'photo.png'), Buffer.from([0x89, 0x50]))
   return root
 }
 
@@ -30,13 +28,6 @@ describe('content documents', () => {
     await expect(listContentDocuments(root)).resolves.toEqual([
       'blog/hello.md',
       'blog/other.md',
-    ])
-  })
-
-  it('lists media files with their size', async () => {
-    const root = contentDir()
-    await expect(listContentMedia(root)).resolves.toEqual([
-      { path: 'images/dot.png', size: 4 },
     ])
   })
 

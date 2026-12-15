@@ -11,7 +11,9 @@ The module adds the dashboard pages, a Nuxt UI layout and an HTTP API:
 - a frontmatter form editor (typed fields, draft/published toggle), a styled
   draft preview and the live page, a changes diff and the Git history with
   revision restore;
-- media library (list, upload, insert, delete) and full-text search;
+- a media library with full-text search beside it: upload to a folder under
+  `public/`, to Cloudflare R2, to Amazon S3 or to any S3-compatible bucket, and
+  insert the file into the document;
 - every save is written to disk first, then committed with Git (and pushed, and
   optionally deployed) - a Git failure never loses the edit, and a stale editor
   never overwrites a newer file;
@@ -76,6 +78,8 @@ password is configured, and the admin UI then has no styling or behaviour.
 | `sessionSecret` | `undefined` | Cookie signing secret; when absent it is derived from the password (fine for dev, set it in production) |
 | `deployHookUrl` | `undefined` | POSTed after a successful push, e.g. a Coolify deploy webhook |
 | `gitPush` | `true` | Push the content commit when the branch has a remote upstream |
+| `media.destinations` | one local destination: `public/uploads` | Where uploads can go; the first is the default. See [Media](#media) |
+| `media.maxSize` | `10485760` | Largest upload accepted, in bytes |
 
 ## Environment variables
 
@@ -84,8 +88,83 @@ password is configured, and the admin UI then has no styling or behaviour.
 | `NUXT_CONTENT_DASHBOARD_PASSWORD` | Shared dashboard password |
 | `NUXT_CONTENT_DASHBOARD_SESSION_SECRET` | Secret used to sign the session cookie |
 | `NUXT_CONTENT_DASHBOARD_DEPLOY_HOOK` | URL POSTed after a successful Git push |
+| `NUXT_CONTENT_DASHBOARD_MEDIA_<ID>_ACCESS_KEY_ID` | Access key of the S3-compatible destination `<ID>` |
+| `NUXT_CONTENT_DASHBOARD_MEDIA_<ID>_SECRET_ACCESS_KEY` | Secret key of that destination |
 
-They override the matching module options at runtime.
+They override the matching module options at runtime. `<ID>` is the
+destination's `id`, upper-cased, with `-` and `.` replaced by `_`.
+
+## Media
+
+Uploads never go to `content/`: Nuxt Content does not serve that directory, so
+a file there would 404 on the site. They go to a **destination** instead. With
+no configuration there is one: `public/uploads`, committed to Git like any
+other content change, and inserted into the document as `/uploads/<file>`.
+
+```ts
+// nuxt.config.ts
+export default defineNuxtConfig({
+  modules: ['@nuxt/ui', '@nuxt/content', 'nuxt-content-dashboard'],
+  contentDashboard: {
+    media: {
+      destinations: [
+        { id: 'uploads', label: 'Site uploads', driver: 'local', dir: 'public/uploads' },
+        { id: 'images', label: 'Site images', driver: 'local', dir: 'public/images', git: false },
+        {
+          id: 'r2',
+          label: 'Cloudflare R2',
+          driver: 's3',
+          bucket: 'site-media',
+          prefix: 'images',
+          endpoint: 'https://<ACCOUNT_ID>.r2.cloudflarestorage.com',
+          publicUrl: 'https://media.example.com',
+        },
+        {
+          id: 'aws',
+          label: 'Amazon S3',
+          driver: 's3',
+          bucket: 'site-media',
+          region: 'eu-west-1',
+          publicUrl: 'https://site-media.s3.eu-west-1.amazonaws.com',
+        },
+      ],
+      maxSize: 10 * 1024 * 1024,
+    },
+  },
+})
+```
+
+With more than one destination the media library shows a picker; the first
+entry is the default.
+
+**Local destinations** write to `dir` (relative to the Nuxt root). When `dir`
+is inside `public/`, the URL prefix is derived (`public/images` → `/images`);
+otherwise set `publicPath` yourself. `git: false` keeps uploads out of the
+repository.
+
+**S3-compatible destinations** cover Cloudflare R2, Amazon S3 and anything
+else that speaks the S3 API:
+
+- `endpoint` and `region`: R2 uses `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`
+  with region `auto` (the default when an endpoint is set). Amazon S3 uses no
+  endpoint and needs the bucket's region.
+- `publicUrl`: the base URL objects are served from. R2 has no ACLs, so make
+  the bucket public through a custom domain (or its `r2.dev` development URL)
+  and use that. The inserted URL is `<publicUrl>/<prefix>/<file>`.
+- Credentials: an R2 API token gives an access key id and a secret access key.
+  Put them in `NUXT_CONTENT_DASHBOARD_MEDIA_<ID>_ACCESS_KEY_ID` and
+  `NUXT_CONTENT_DASHBOARD_MEDIA_<ID>_SECRET_ACCESS_KEY`; the module options
+  accept them too, for local development only.
+- `forcePathStyle: true` is only needed by services that address buckets as a
+  path.
+
+Uploads are sent through the dashboard API, so the bucket needs no CORS
+configuration. File names are slugified and made unique, the content type comes
+from the extension, and only image, PDF, video and audio extensions are
+accepted. Object-storage uploads are not committed to Git.
+
+If the site uses `@nuxt/image`, allow the destination's domain in
+`image.domains`.
 
 ## How saving works
 
@@ -124,12 +203,15 @@ repository, then commit (and push) under the same rules.
   signed, httpOnly, `sameSite=lax`, `secure` in production, and expires after
   7 days.
 - Every client-supplied path is resolved and checked: absolute paths, `..`
-  segments, null bytes, symlink escapes outside `contentDir` and extensions
-  other than `.md`, `.mdx`, `.json`, `.yml`, `.yaml` are rejected with a 403.
+  segments, null bytes, symlink escapes outside `contentDir` (or outside a
+  local media destination) and extensions other than `.md`, `.mdx`, `.json`,
+  `.yml`, `.yaml` for documents and the media extensions for uploads are
+  rejected with a 403.
 - All API routes except `/login` require a valid session (401 otherwise), and
   `/admin` redirects to `/admin/login` without one.
-- Credentials live in private `runtimeConfig` only; the browser never sees the
-  password, the session secret or the deploy hook URL.
+- Credentials live in private `runtimeConfig` and environment variables only;
+  the browser never sees the password, the session secret, the deploy hook URL
+  or any storage key.
 
 ## Deployment
 
@@ -166,9 +248,9 @@ required except where noted.
 | GET | `/documents/<path>/history` | Git history of the file |
 | GET | `/documents/<path>/revision?commit=` | The file at one commit |
 | GET | `/search?q=` | Full-text matches across documents |
-| GET | `/media` | Media files in the content directory |
-| POST | `/media` | Upload one file (multipart `file`, optional `directory`) |
-| DELETE | `/media?path=` | Delete one media file |
+| GET | `/media?destination=` | Destinations and one destination's files (the default when omitted) |
+| POST | `/media` | Upload one file (multipart `file`, `destination`, optional `directory`) |
+| DELETE | `/media?destination=&path=` | Delete one file |
 | GET | `/schema?path=` | Collection and indexed fields (only with `@nuxt/content`) |
 
 ## Repository layout
@@ -176,10 +258,10 @@ required except where noted.
 ```
 src/module.ts                  module definition and options
 src/runtime/app/               dashboard pages, shell component, components, composable
-src/runtime/server/            API handlers and (auth, paths, Git, documents) utils
+src/runtime/server/            API handlers and (auth, paths, Git, documents, media) utils
 playground/                    Nuxt app used to develop the module (public site)
-test/                          unit tests (paths, sessions, documents, requests, module)
-docs/                          project brief and agreed spec
+test/                          unit tests (paths, sessions, documents, requests, media, module)
+docs/                          project brief, agreed spec and decision log
 ```
 
 ## Playground
@@ -190,6 +272,7 @@ The `playground/` app runs the module against real content:
 pnpm install
 pnpm dev          # playground dev server, http://localhost:3000
 pnpm dev:build    # production build of the playground
+pnpm dev:prepare  # write the module's .nuxt types (pnpm typecheck does this too)
 pnpm build        # build the module into dist/
 pnpm lint         # ESLint
 pnpm typecheck    # vue-tsc
