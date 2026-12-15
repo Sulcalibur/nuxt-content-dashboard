@@ -82,10 +82,13 @@ export default defineNuxtConfig({
 })
 ```
 
-Your app's main stylesheet must load Tailwind and Nuxt UI:
+If your app has no stylesheet that imports Tailwind yet, the module adds one
+for you, so the dashboard is styled from the start. If you already have a
+stylesheet that imports Tailwind, keep it as it is: the dashboard's own
+components are added to Tailwind's sources automatically.
 
 ```css
-/* assets/css/main.css */
+/* assets/css/main.css — only needed if you want to customise the dashboard's theme */
 @import 'tailwindcss';
 @import '@nuxt/ui';
 ```

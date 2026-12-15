@@ -5,10 +5,26 @@ import {
   addImportsDir,
   addLayout,
   addServerHandler,
+  addTemplate,
   extendPages,
   hasNuxtModule,
 } from '@nuxt/kit'
 import module, { resolveMediaOptions, type ModuleOptions } from '../src/module'
+
+// The module reads the host's stylesheets to see whether one imports
+// Tailwind. Serve them from a map so each test chooses what the host has.
+let hostFiles: Record<string, string> = {}
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    readFile: vi.fn((path: string, ...rest: unknown[]) =>
+      path in hostFiles
+        ? Promise.resolve(hostFiles[path])
+        : (actual.readFile as (...a: unknown[]) => unknown)(path, ...rest),
+    ),
+  }
+})
 
 // The module only needs Nuxt's context for registration helpers, so replace
 // those with spies: the tests then check what would be registered without
@@ -22,8 +38,12 @@ vi.mock('@nuxt/kit', async (importOriginal) => {
     addImportsDir: vi.fn(),
     addLayout: vi.fn(),
     addServerHandler: vi.fn(),
+    addTemplate: vi.fn((template: { filename: string }) => ({
+      dst: `#build/${template.filename}`,
+    })),
     extendPages: vi.fn(),
     hasNuxtModule: vi.fn(() => true),
+    resolvePath: vi.fn(async (path: string) => path),
   }
 })
 
@@ -49,6 +69,7 @@ function createNuxt() {
     options: {
       rootDir: '/virtual/app',
       runtimeConfig: { public: {} },
+      css: [],
     },
   } as unknown as NonNullable<Parameters<typeof module>[1]>
 }
@@ -62,6 +83,7 @@ function runModule(
 
 beforeEach(() => {
   vi.clearAllMocks()
+  hostFiles = {}
   // clearAllMocks keeps implementations, so restore the default the
   // "without @nuxt/content" test turns off.
   vi.mocked(hasNuxtModule).mockReturnValue(true)
@@ -292,6 +314,40 @@ describe('nuxt-content-dashboard module', () => {
       'post /api/content-dashboard/documents/**:path',
       'get /api/content-dashboard/schema',
     ])
+  })
+
+  it('adds a Tailwind and Nuxt UI stylesheet when the host has none', async () => {
+    const nuxt = createNuxt()
+    await runModule({}, nuxt)
+
+    expect(nuxt.options.css).toContain(
+      '#build/nuxt-content-dashboard-tailwind.css',
+    )
+    expect(addTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filename: 'nuxt-content-dashboard-tailwind.css',
+      }),
+    )
+  })
+
+  it('leaves the host stylesheet alone when it already imports Tailwind', async () => {
+    const nuxt = createNuxt()
+    nuxt.options.css = ['~/assets/main.css']
+    hostFiles['~/assets/main.css'] = "@import 'tailwindcss';\n@import '@nuxt/ui';\n"
+    await runModule({}, nuxt)
+
+    expect(nuxt.options.css).not.toContain(
+      '#build/nuxt-content-dashboard-tailwind.css',
+    )
+  })
+
+  it('hides Nuxt DevTools on the dashboard pages', async () => {
+    const nuxt = createNuxt()
+    await runModule({}, nuxt)
+
+    expect(nuxt.options.css).toContain(
+      '#build/nuxt-content-dashboard-devtools.css',
+    )
   })
 })
 

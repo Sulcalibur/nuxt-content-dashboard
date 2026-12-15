@@ -294,7 +294,10 @@ const isDirty = computed(() => selectedPath.value !== null && content.value !== 
 const documentCount = computed(() => documents.value?.documents.length ?? 0)
 
 useSeoMeta({ title: 'Content dashboard' })
-useHead({ meta: [{ name: 'robots', content: 'noindex, nofollow' }] })
+useHead({
+  htmlAttrs: { class: 'nuxt-content-dashboard-page' },
+  meta: [{ name: 'robots', content: 'noindex, nofollow' }],
+})
 
 async function selectDocument(path: string, line?: number) {
   if (isDirty.value && !window.confirm('Discard your unsaved changes?')) return

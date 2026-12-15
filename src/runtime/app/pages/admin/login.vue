@@ -36,7 +36,10 @@ const fields: AuthFormField[] = [
 ]
 
 useSeoMeta({ title: 'Sign in · Content dashboard' })
-useHead({ meta: [{ name: 'robots', content: 'noindex, nofollow' }] })
+useHead({
+  htmlAttrs: { class: 'nuxt-content-dashboard-page' },
+  meta: [{ name: 'robots', content: 'noindex, nofollow' }],
+})
 
 async function onSubmit({ data }: FormSubmitEvent<{ password: string }>) {
   error.value = ''

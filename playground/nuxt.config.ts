@@ -1,6 +1,5 @@
 export default defineNuxtConfig({
   compatibilityDate: '2026-07-09',
-  devtools: { enabled: false },
   modules: ['../src/module', '@nuxt/ui', '@nuxt/content'],
   css: ['~/assets/main.css'],
   contentDashboard: {

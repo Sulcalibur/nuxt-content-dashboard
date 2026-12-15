@@ -1,13 +1,16 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { readFile } from 'node:fs/promises'
 import {
   addComponent,
   addComponentsDir,
   addImportsDir,
   addServerHandler,
+  addTemplate,
   createResolver,
   defineNuxtModule,
   extendPages,
   hasNuxtModule,
+  resolvePath,
   useLogger,
 } from '@nuxt/kit'
 import {
@@ -160,6 +163,34 @@ function resolveLocalDestination(
     publicPath,
     git: destination.git ?? true,
   }
+}
+
+/**
+ * Nuxt UI does not add a stylesheet: the host is expected to have a CSS
+ * entry that imports `tailwindcss` and `@nuxt/ui`. That entry is also where
+ * the dashboard's Tailwind source is appended (see `tailwind-source.ts`), so
+ * without one the dashboard renders unstyled. When the host has no such
+ * entry, add one, so a working dashboard does not depend on a line the host
+ * could forget.
+ */
+async function ensureTailwindStylesheet(nuxt: {
+  options: { css?: Array<string | Record<string, unknown>> }
+}): Promise<void> {
+  for (const entry of nuxt.options.css ?? []) {
+    if (typeof entry !== 'string') continue
+    const path = await resolvePath(entry).catch(() => undefined)
+    const code = path ? await readFile(path, 'utf-8').catch(() => '') : ''
+    if (/@import\s+["']tailwindcss["']/.test(code)) return
+  }
+
+  nuxt.options.css ??= []
+  nuxt.options.css.push(
+    addTemplate({
+      filename: 'nuxt-content-dashboard-tailwind.css',
+      write: true,
+      getContents: () => "@import 'tailwindcss';\n@import '@nuxt/ui';\n",
+    }).dst,
+  )
 }
 
 function resolveS3Destination(
@@ -352,8 +383,15 @@ export default defineNuxtModule<ModuleOptions>({
     // behaviour, so say exactly what to install.
     if (!hasNuxtModule('@nuxt/ui', nuxt)) {
       logger.warn(
-        '@nuxt/ui is not installed. The content dashboard UI is built with Nuxt UI components: run `npx nuxi module add ui` and add `@nuxt/ui` to your modules.',
+        '@nuxt/ui is not installed. The content dashboard UI is built with Nuxt UI components: run `nuxi module add ui` and add `@nuxt/ui` to your modules.',
       )
+    } else {
+      // Nuxt UI does not add its own stylesheet: the host is expected to have
+      // a CSS entry that imports `tailwindcss` and `@nuxt/ui`, which is also
+      // where the dashboard's Tailwind source is appended. A host that has
+      // no such entry would get an unstyled dashboard, so add one for it
+      // rather than leave the missing import as a trap.
+      await ensureTailwindStylesheet(nuxt)
     }
 
     extendPages((pages) => {
@@ -418,6 +456,19 @@ export default defineNuxtModule<ModuleOptions>({
     if (hasContent) {
       addApiHandler('/schema', 'get', 'schema.get')
     }
+
+    // Nuxt DevTools draws a floating toggle (`devframes-dock-embedded`) that
+    // lands on top of the dashboard's own controls. The admin pages mark
+    // `<html>` with a class, and this stylesheet hides the toggle there; the
+    // rest of the host app keeps DevTools.
+    nuxt.options.css.push(
+      addTemplate({
+        filename: 'nuxt-content-dashboard-devtools.css',
+        write: true,
+        getContents: () =>
+          '.nuxt-content-dashboard-page devframes-dock-embedded { display: none !important; }',
+      }).dst,
+    )
 
     // The preview always renders one component under this name: the MDC
     // renderer with @nuxt/content, the plain Markdown fallback without it.
