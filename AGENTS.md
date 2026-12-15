@@ -62,7 +62,8 @@ Optional: `NUXT_CONTENT_DASHBOARD_SESSION_SECRET`,
 |---|---|
 | `src/module.ts` | Module definition, options, runtimeConfig, page/API registration |
 | `src/runtime/app/pages/admin/` | Dashboard pages (`index.vue`, `login.vue`) |
-| `src/runtime/app/components/` | Admin UI components (shell, document tree, save status) |
+| `src/runtime/app/components/` | Admin UI components (shell, document tree, save status, diff, frontmatter, history, preview) |
+| `src/runtime/app/mdc/` | MDC preview, registered only in apps with `@nuxt/content` |
 | `src/runtime/app/composables/` | Typed API client |
 | `src/runtime/server/api/` | Admin API handlers under `/api/content-dashboard` |
 | `src/runtime/server/utils/` | Session auth, path safety, document IO, Git/deploy, media destinations and drivers |
@@ -107,6 +108,12 @@ column). Page collections do have `path`, `title`, etc.
   first) whose uploads are not. `utils/media.ts` holds the drivers,
   `utils/media-path.ts` and `utils/media-config.ts` are pure and unit tested.
 - Redeploy: after a successful push, POST to `deployHookUrl` when configured.
+- Preview: Write / Split / Preview layouts. The preview parses the unsaved text
+  with `@nuxtjs/mdc` and renders it through the host's `ContentRenderer` (Site
+  style), as plain HTML in a neutral wrapper (Formatted), or shows the saved
+  route in an iframe (Live page). The module registers one component under the
+  name `AdminPreviewMdc`: the MDC renderer, or `AdminPreviewBasic` (`marked`)
+  when the host has no `@nuxt/content`.
 
 ## Conventions
 
@@ -141,6 +148,11 @@ column). Page collections do have `path`, `title`, etc.
   `utils/media-options.ts`.
 - SVG uploads are served from the site's own origin and can carry scripts;
   sanitising them is a planned polish item (see `docs/SPEC.md`).
+- Nuxt Content registers `components/content/` when the server starts: a
+  component added to a directory that did not exist yet needs a dev-server
+  restart.
+- A content component whose name matches another global component (Nuxt UI's
+  `Card`, for example) may resolve to the other one.
 - No Git remote is configured in this checkout yet, so saves commit locally
   and report `pushed: false` with a warning.
 - The imported blog images point at `cms.sulcalibur.com`; those files are not

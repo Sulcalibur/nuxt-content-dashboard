@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import {
+  addComponent,
   addComponentsDir,
   addImportsDir,
   addServerHandler,
@@ -66,6 +67,19 @@ export interface ModuleOptions {
    * and are committed to Git.
    */
   media: MediaOptions
+  /**
+   * How the preview renders the document.
+   */
+  preview: PreviewOptions
+}
+
+export interface PreviewOptions {
+  /**
+   * Class of the element that wraps the site-style preview, matching the host's
+   * article markup.
+   * @default 'prose'
+   */
+  wrapperClass: string
 }
 
 type ServerMethod = 'get' | 'post' | 'put' | 'delete'
@@ -232,6 +246,7 @@ export default defineNuxtModule<ModuleOptions>({
     // Resolved in setup: an array default would be concatenated with the
     // user's destinations instead of replaced.
     media: { destinations: [], maxSize: DEFAULT_MEDIA_MAX_SIZE },
+    preview: { wrapperClass: 'prose' },
   },
   setup(options, nuxt) {
     const logger = useLogger('nuxt-content-dashboard')
@@ -240,6 +255,15 @@ export default defineNuxtModule<ModuleOptions>({
     const adminPath = normalizeAdminPath(options.adminPath)
     const contentDir = resolve(nuxt.options.rootDir, options.contentDir)
     const media = resolveMediaOptions(options.media, nuxt.options.rootDir)
+
+    // The MDC preview and the collection schema endpoint both need
+    // @nuxt/content's virtual modules, so they are only registered when the
+    // host app has it.
+    const hasContent =
+      (nuxt.options.modules ?? []).some((entry) => {
+        const name = Array.isArray(entry) ? entry[0] : entry
+        return name === '@nuxt/content' || name === 'content'
+      }) || hasNuxtModule('@nuxt/content', nuxt)
 
     // Read the env vars here as well as through runtimeConfig so they also
     // apply at build time (module setup does not run through the runtime
@@ -251,9 +275,13 @@ export default defineNuxtModule<ModuleOptions>({
     const deployHookUrl =
       options.deployHookUrl ?? process.env.NUXT_CONTENT_DASHBOARD_DEPLOY_HOOK
 
-    // Public: the dashboard needs adminPath in the browser to build its links.
+    // Public: the dashboard needs adminPath in the browser to build its links,
+    // the preview needs its wrapper class, and the editor only asks for
+    // collection schemas when the host has @nuxt/content.
     nuxt.options.runtimeConfig.public.contentDashboard = {
       adminPath,
+      content: hasContent,
+      preview: { wrapperClass: options.preview.wrapperClass },
     }
 
     // Private: never exposed to the client. contentDir and the media
@@ -345,12 +373,21 @@ export default defineNuxtModule<ModuleOptions>({
 
     // Collection schema lookup needs @nuxt/content's virtual manifest, so it
     // is only registered when the host app has Nuxt Content installed.
-    const hasContent = (nuxt.options.modules ?? []).some((entry) => {
-      const name = Array.isArray(entry) ? entry[0] : entry
-      return name === '@nuxt/content' || name === 'content'
-    })
-    if (hasContent || hasNuxtModule('@nuxt/content', nuxt)) {
+    if (hasContent) {
       addApiHandler('/schema', 'get', 'schema.get')
     }
+
+    // The preview always renders one component under this name: the MDC
+    // renderer with @nuxt/content, the plain Markdown fallback without it.
+    // Both live outside the scanned components directory, so an app never
+    // compiles the one it cannot use.
+    addComponent({
+      name: 'AdminPreviewMdc',
+      filePath: runtimeResolve(
+        hasContent
+          ? './runtime/app/mdc/AdminPreviewMdc.vue'
+          : './runtime/app/components/AdminPreviewBasic.vue',
+      ),
+    })
   },
 })

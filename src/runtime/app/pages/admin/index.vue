@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onScopeDispose, ref, watch } from 'vue'
-import { marked } from 'marked'
 import {
   clearNuxtData,
   definePageMeta,
@@ -16,7 +15,7 @@ import { contentDashboardErrorMessage, formatBytes, useContentDashboardApi } fro
 
 definePageMeta({ layout: false })
 
-const { adminPath } = useRuntimeConfig().public.contentDashboard
+const { adminPath, content: hasContent } = useRuntimeConfig().public.contentDashboard
 const api = useContentDashboardApi()
 
 // The session is checked during SSR too (`useRequestFetch` forwards the
@@ -60,7 +59,75 @@ const saving = ref(false)
 const saveResult = ref<ContentDashboardSaveResult | null>(null)
 const error = ref('')
 const wrap = ref(true)
-const editorTab = ref<'edit' | 'preview' | 'diff' | 'frontmatter' | 'history'>('edit')
+
+/* --------------------------------- layout --------------------------------- */
+
+type EditorTab = 'write' | 'split' | 'preview' | 'diff' | 'frontmatter' | 'history'
+type Layout = 'write' | 'split' | 'preview'
+
+const LAYOUT_KEY = 'nuxt-content-dashboard:layout'
+const SPLIT_KEY = 'nuxt-content-dashboard:split'
+
+/** The writing layout the editor returns to when a document is opened. */
+const layout = ref<Layout>('split')
+const editorTab = ref<EditorTab>('split')
+/** Width of the editor column in split view, as a fraction of the pane. */
+const splitRatio = ref(0.5)
+const splitPane = ref<HTMLElement | null>(null)
+
+function setTab(tab: EditorTab) {
+  editorTab.value = tab
+  if (tab !== 'diff' && tab !== 'frontmatter' && tab !== 'history') {
+    layout.value = tab
+    window.localStorage.setItem(LAYOUT_KEY, tab)
+  }
+}
+
+/** Drags the divider between the editor and the preview. */
+function startResize(event: PointerEvent) {
+  const handle = event.currentTarget as HTMLElement
+  handle.setPointerCapture(event.pointerId)
+
+  const move = (moveEvent: PointerEvent) => {
+    const rect = splitPane.value?.getBoundingClientRect()
+    if (!rect?.width) return
+    splitRatio.value = Math.min(
+      0.8,
+      Math.max(0.2, (moveEvent.clientX - rect.left) / rect.width),
+    )
+  }
+  const stop = () => {
+    handle.removeEventListener('pointermove', move)
+    handle.removeEventListener('pointerup', stop)
+    handle.removeEventListener('pointercancel', stop)
+    window.localStorage.setItem(SPLIT_KEY, String(splitRatio.value))
+  }
+  handle.addEventListener('pointermove', move)
+  handle.addEventListener('pointerup', stop)
+  handle.addEventListener('pointercancel', stop)
+}
+
+/** Keyboard equivalent of dragging the divider. */
+function nudgeResize(event: KeyboardEvent) {
+  const step = event.key === 'ArrowLeft' ? -0.05 : event.key === 'ArrowRight' ? 0.05 : 0
+  if (!step) return
+  event.preventDefault()
+  splitRatio.value = Math.min(0.8, Math.max(0.2, splitRatio.value + step))
+  window.localStorage.setItem(SPLIT_KEY, String(splitRatio.value))
+}
+
+/** The document as the preview sees it: the editor text, a beat behind typing. */
+const previewContent = ref('')
+let previewTimer: ReturnType<typeof setTimeout> | undefined
+onScopeDispose(() => clearTimeout(previewTimer))
+
+watch(content, (value) => {
+  clearTimeout(previewTimer)
+  previewTimer = setTimeout(() => {
+    previewContent.value = value
+  }, 200)
+})
+
 const fmVersion = ref(0)
 const restoredCommit = ref('')
 /** Collection and schema fields, when Nuxt Content can tell us. */
@@ -91,18 +158,24 @@ async function selectDocument(path: string, line?: number) {
   saveResult.value = null
   error.value = ''
   restoredCommit.value = ''
-  editorTab.value = 'edit'
+  editorTab.value = layout.value
   loadingDocument.value = true
   try {
     const document = await api.getDocument(path)
     selectedPath.value = document.path
     content.value = document.content
     originalContent.value = document.content
+    previewContent.value = document.content
     documentVersion.value = document.version ?? ''
     fmVersion.value++
-    try {
-      schema.value = await api.getSchema(document.path)
-    } catch {
+    // The schema route only exists in apps with @nuxt/content.
+    if (hasContent) {
+      try {
+        schema.value = await api.getSchema(document.path)
+      } catch {
+        schema.value = null
+      }
+    } else {
       schema.value = null
     }
     if (line) {
@@ -285,56 +358,14 @@ async function copyPath() {
 
 /* --------------------------------- preview -------------------------------- */
 
-const previewMode = ref<'draft' | 'page'>('draft')
-const previewCss = ref('')
-
-/**
- * Inline the app's stylesheets so the preview iframe renders with the site's
- * own styling. Cross-origin sheets (browser extensions) cannot be read and are
- * skipped.
- */
-function captureSiteStyles() {
-  const chunks: string[] = []
-  for (const sheet of document.styleSheets) {
-    if (sheet.disabled) continue
-    try {
-      chunks.push([...sheet.cssRules].map((rule) => rule.cssText).join('\n'))
-    } catch {
-      // A cross-origin stylesheet: not part of this site.
-    }
-  }
-  previewCss.value = chunks.join('\n')
-}
-
-function openPreview() {
-  if (!previewCss.value) captureSiteStyles()
-  editorTab.value = 'preview'
-}
-
-const previewHtml = computed(() => {
-  const body = marked.parse(content.value, { async: false }) as string
-  const base = `<base href="${location.origin}/">`
-  return `<!doctype html><html><head><meta charset="utf-8">${base}<style>${previewCss.value}
-    body{margin:0;padding:32px 24px;background:var(--paper,#f6f5f1);color:var(--ink,#111110);font-family:var(--font-body,ui-sans-serif,system-ui,sans-serif)}
-    .preview-wrap{max-width:76ch;margin:0 auto}
-  </style></head><body><article class="prose preview-wrap">${body}</article></body></html>`
-})
-
-/** The public route a document is served at: `blog/post.md` → `/blog/post`. */
-const previewPageSrc = computed(() => {
-  if (!selectedPath.value) return ''
-  const route = `/${selectedPath.value.replace(/\.(md|mdx|json|yml|yaml)$/i, '')}`.replace(/\/index$/, '')
-  return route || '/'
-})
-
-
 /* ------------------------------- history ---------------------------------- */
 
 function restoreRevision(revision: string, commit: string) {
   content.value = revision
+  previewContent.value = revision
   restoredCommit.value = commit
   fmVersion.value++
-  editorTab.value = 'edit'
+  setTab('write')
   saveResult.value = null
   error.value = ''
 }
@@ -370,7 +401,21 @@ function onBeforeUnload(event: BeforeUnloadEvent) {
   event.returnValue = ''
 }
 
-onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
+onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+
+  // Restore the writing layout; a first visit on a narrow screen starts with
+  // the editor alone, because a split view would leave no room to write.
+  const storedLayout = window.localStorage.getItem(LAYOUT_KEY)
+  const storedSplit = Number(window.localStorage.getItem(SPLIT_KEY))
+  if (storedLayout === 'write' || storedLayout === 'split' || storedLayout === 'preview') {
+    layout.value = storedLayout
+  } else if (window.innerWidth < 1024) {
+    layout.value = 'write'
+  }
+  if (storedSplit >= 0.2 && storedSplit <= 0.8) splitRatio.value = storedSplit
+  editorTab.value = layout.value
+})
 onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
 
 /* -------------------------------- media ----------------------------------- */
@@ -443,7 +488,7 @@ function insertMedia(file: ContentMediaFile) {
   const name = file.path.slice(file.path.lastIndexOf('/') + 1)
   content.value = `${content.value.replace(/\s*$/, '')}\n\n![${name}](${file.url})\n`
   mediaOpen.value = false
-  editorTab.value = 'edit'
+  setTab('write')
 }
 
 async function deleteMedia(file: ContentMediaFile) {
@@ -599,7 +644,8 @@ async function logout() {
             <div class="flex flex-wrap items-center gap-1 border-b border-default px-3 py-1.5">
               <UButton
                 v-for="tab of ([
-                  { value: 'edit', label: 'Edit', icon: 'i-lucide-pencil' },
+                  { value: 'write', label: 'Write', icon: 'i-lucide-pencil' },
+                  { value: 'split', label: 'Split', icon: 'i-lucide-columns-2' },
                   { value: 'preview', label: 'Preview', icon: 'i-lucide-eye' },
                   { value: 'diff', label: 'Changes', icon: 'i-lucide-git-compare' },
                   { value: 'frontmatter', label: 'Frontmatter', icon: 'i-lucide-list-tree' },
@@ -612,99 +658,87 @@ async function logout() {
                 :color="editorTab === tab.value ? 'primary' : 'neutral'"
                 :variant="editorTab === tab.value ? 'soft' : 'ghost'"
                 :aria-pressed="editorTab === tab.value"
-                @click="tab.value === 'preview' ? openPreview() : (editorTab = tab.value)"
+                @click="setTab(tab.value)"
               />
             </div>
 
-            <!-- Edit -->
-            <div v-if="editorTab === 'edit'" class="relative flex min-h-0 flex-1 flex-col">
-              <UAlert
-                v-if="restoredCommit"
-                color="warning"
-                variant="soft"
-                icon="i-lucide-history"
-                :title="`Loaded revision ${restoredCommit} from history`"
-                description="Review it, then save to restore that version."
-                class="mx-4 mt-3"
-              />
-              <label for="document-content" class="sr-only">Content of {{ selectedPath }}</label>
-              <UTextarea
-                id="document-content"
-                v-model="content"
-                :rows="20"
-                :disabled="loadingDocument"
-                class="h-full w-full flex-1"
-                :ui="{ base: `h-full min-h-64 resize-none rounded-none border-0 px-5 py-4 font-mono text-[13px] leading-7 focus-visible:ring-0 ${wrap ? '' : 'whitespace-pre overflow-x-auto'}` }"
-                aria-describedby="save-status"
-                spellcheck="false"
-                @keydown.ctrl.s.prevent="saveDocument"
-                @keydown.meta.s.prevent="saveDocument"
-              />
-              <div v-if="loadingDocument" class="absolute inset-0 grid place-items-center bg-default/60">
-                <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin text-muted" aria-hidden="true" />
-              </div>
-              <footer class="flex flex-wrap items-center justify-between gap-3 border-t border-default px-4 py-2.5">
-                <AdminSaveStatus id="save-status" :result="saveResult" :error="error" />
-                <div v-if="!saveResult && !error" class="flex items-center gap-4 font-mono text-[11px] text-dimmed">
-                  <span class="flex items-center gap-1.5">
-                    <UKbd value="meta" size="sm" /><UKbd value="S" size="sm" />
-                    <span class="ml-1">save</span>
-                  </span>
-                  <span>{{ content.length.toLocaleString() }} chars</span>
-                  <span>{{ content.split('\n').length }} lines</span>
+            <!-- Write, Split, Preview: the editor, the preview, or both side by side -->
+            <div
+              v-if="editorTab === 'write' || editorTab === 'split' || editorTab === 'preview'"
+              ref="splitPane"
+              class="flex min-h-0 flex-1"
+            >
+              <div
+                v-if="editorTab !== 'preview'"
+                class="relative flex min-h-0 min-w-0 flex-col"
+                :class="editorTab === 'split' ? 'shrink-0' : 'flex-1'"
+                :style="editorTab === 'split' ? { width: `${splitRatio * 100}%` } : undefined"
+              >
+                <UAlert
+                  v-if="restoredCommit"
+                  color="warning"
+                  variant="soft"
+                  icon="i-lucide-history"
+                  :title="`Loaded revision ${restoredCommit} from history`"
+                  description="Review it, then save to restore that version."
+                  class="mx-4 mt-3"
+                />
+                <label for="document-content" class="sr-only">Content of {{ selectedPath }}</label>
+                <UTextarea
+                  id="document-content"
+                  v-model="content"
+                  :rows="20"
+                  :disabled="loadingDocument"
+                  class="h-full w-full flex-1"
+                  :ui="{ base: `h-full min-h-64 resize-none rounded-none border-0 px-5 py-4 font-mono text-[13px] leading-7 focus-visible:ring-0 ${wrap ? '' : 'whitespace-pre overflow-x-auto'}` }"
+                  aria-describedby="save-status"
+                  spellcheck="false"
+                  @keydown.ctrl.s.prevent="saveDocument"
+                  @keydown.meta.s.prevent="saveDocument"
+                />
+                <div v-if="loadingDocument" class="absolute inset-0 grid place-items-center bg-default/60">
+                  <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin text-muted" aria-hidden="true" />
                 </div>
-                <UTooltip :text="wrap ? 'Disable line wrapping' : 'Wrap long lines'">
-                  <UButton
-                    :icon="wrap ? 'i-lucide-wrap-text' : 'i-lucide-arrow-right'"
-                    color="neutral"
-                    variant="ghost"
-                    size="xs"
-                    :aria-pressed="wrap"
-                    aria-label="Toggle line wrapping"
-                    @click="wrap = !wrap"
-                  />
-                </UTooltip>
-              </footer>
-            </div>
-
-            <!-- Preview: the draft rendered with the site's styles, or the live page -->
-            <div v-else-if="editorTab === 'preview'" class="flex min-h-0 flex-1 flex-col">
-              <div class="flex flex-wrap items-center gap-2 border-b border-default px-3 py-1.5">
-                <UButton
-                  label="Styled draft"
-                  icon="i-lucide-brush"
-                  size="xs"
-                  :color="previewMode === 'draft' ? 'primary' : 'neutral'"
-                  :variant="previewMode === 'draft' ? 'soft' : 'ghost'"
-                  @click="previewMode = 'draft'"
-                />
-                <UButton
-                  label="Live page"
-                  icon="i-lucide-external-link"
-                  size="xs"
-                  :color="previewMode === 'page' ? 'primary' : 'neutral'"
-                  :variant="previewMode === 'page' ? 'soft' : 'ghost'"
-                  @click="previewMode = 'page'"
-                />
-                <span class="ml-auto flex items-center gap-2 font-mono text-[11px] text-dimmed">
-                  {{ previewMode === 'page' ? previewPageSrc : 'unsaved content' }}
-                  <UButton :to="previewPageSrc" target="_blank" icon="i-lucide-arrow-up-right" color="neutral" variant="ghost" size="xs" aria-label="Open the page in a new tab" />
-                </span>
+                <footer class="flex flex-wrap items-center justify-between gap-3 border-t border-default px-4 py-2.5">
+                  <AdminSaveStatus id="save-status" :result="saveResult" :error="error" />
+                  <div v-if="!saveResult && !error" class="flex items-center gap-4 font-mono text-[11px] text-dimmed">
+                    <span class="flex items-center gap-1.5">
+                      <UKbd value="meta" size="sm" /><UKbd value="S" size="sm" />
+                      <span class="ml-1">save</span>
+                    </span>
+                    <span>{{ content.length.toLocaleString() }} chars</span>
+                    <span>{{ content.split('\n').length }} lines</span>
+                  </div>
+                  <UTooltip :text="wrap ? 'Disable line wrapping' : 'Wrap long lines'">
+                    <UButton
+                      :icon="wrap ? 'i-lucide-wrap-text' : 'i-lucide-arrow-right'"
+                      color="neutral"
+                      variant="ghost"
+                      size="xs"
+                      :aria-pressed="wrap"
+                      aria-label="Toggle line wrapping"
+                      @click="wrap = !wrap"
+                    />
+                  </UTooltip>
+                </footer>
               </div>
-              <div class="min-h-0 flex-1 bg-white">
-                <iframe
-                  v-if="previewMode === 'draft'"
-                  sandbox=""
-                  class="h-full w-full border-0"
-                  title="Styled draft preview"
-                  :srcdoc="previewHtml"
-                />
-                <iframe
-                  v-else
-                  class="h-full w-full border-0"
-                  title="Live page preview"
-                  :src="previewPageSrc"
-                />
+
+              <div
+                v-if="editorTab === 'split'"
+                role="separator"
+                tabindex="0"
+                aria-orientation="vertical"
+                aria-label="Resize the editor and the preview"
+                :aria-valuenow="Math.round(splitRatio * 100)"
+                aria-valuemin="20"
+                aria-valuemax="80"
+                class="w-1.5 shrink-0 cursor-col-resize border-x border-default bg-default transition-colors hover:bg-elevated focus-visible:bg-elevated focus-visible:outline-none"
+                @pointerdown="startResize"
+                @keydown="nudgeResize"
+              />
+
+              <div v-if="editorTab !== 'write'" class="flex min-h-0 min-w-0 flex-1 flex-col">
+                <AdminPreview :content="previewContent" :path="selectedPath" />
               </div>
             </div>
 

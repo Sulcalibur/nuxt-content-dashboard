@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  addComponent,
   addComponentsDir,
   addImportsDir,
   addLayout,
   addServerHandler,
   extendPages,
+  hasNuxtModule,
 } from '@nuxt/kit'
 import module, { resolveMediaOptions, type ModuleOptions } from '../src/module'
 
@@ -15,6 +17,7 @@ vi.mock('@nuxt/kit', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@nuxt/kit')>()
   return {
     ...actual,
+    addComponent: vi.fn(),
     addComponentsDir: vi.fn(),
     addImportsDir: vi.fn(),
     addLayout: vi.fn(),
@@ -29,6 +32,7 @@ const defaults: ModuleOptions = {
   contentDir: 'content',
   gitPush: true,
   media: { destinations: [], maxSize: 10 * 1024 * 1024 },
+  preview: { wrapperClass: 'prose' },
 }
 
 // `getMeta`/`getOptions` are optional on the NuxtModule type but always
@@ -56,6 +60,9 @@ function runModule(
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // clearAllMocks keeps implementations, so restore the default the
+  // "without @nuxt/content" test turns off.
+  vi.mocked(hasNuxtModule).mockReturnValue(true)
 })
 
 describe('nuxt-content-dashboard module', () => {
@@ -86,13 +93,15 @@ describe('nuxt-content-dashboard module', () => {
     expect(options.contentDir).toBe('content')
   })
 
-  it('puts adminPath in public runtime config and the rest in private', async () => {
+  it('puts adminPath, the preview settings and the content flag in public runtime config, the rest in private', async () => {
     const nuxt = createNuxt()
 
     await runModule({ adminPath: '/cms' }, nuxt)
 
     expect(nuxt.options.runtimeConfig.public.contentDashboard).toEqual({
       adminPath: '/cms',
+      content: true,
+      preview: { wrapperClass: 'prose' },
     })
     expect(nuxt.options.runtimeConfig.contentDashboard).toMatchObject({
       adminPath: '/cms',
@@ -176,6 +185,43 @@ describe('nuxt-content-dashboard module', () => {
     expect(addImportsDir).toHaveBeenCalledWith(
       expect.stringMatching(/composables$/),
     )
+  })
+
+  it('registers the MDC preview by name when the host has @nuxt/content', async () => {
+    await runModule({}, createNuxt())
+
+    expect(addComponent).toHaveBeenCalledWith({
+      name: 'AdminPreviewMdc',
+      filePath: expect.stringMatching(/app\/mdc\/AdminPreviewMdc\.vue$/),
+    })
+  })
+
+  it('registers the plain Markdown preview under the same name without @nuxt/content', async () => {
+    vi.mocked(hasNuxtModule).mockReturnValue(false)
+    const nuxt = createNuxt()
+
+    await runModule({}, nuxt)
+
+    expect(addComponent).toHaveBeenCalledWith({
+      name: 'AdminPreviewMdc',
+      filePath: expect.stringMatching(/components\/AdminPreviewBasic\.vue$/),
+    })
+    expect(
+      vi.mocked(addServerHandler).mock.calls.map(([handler]) => handler.route),
+    ).not.toContain('/api/content-dashboard/schema')
+    expect(nuxt.options.runtimeConfig.public.contentDashboard).toMatchObject({
+      content: false,
+    })
+  })
+
+  it('passes the preview wrapper class through', async () => {
+    const nuxt = createNuxt()
+
+    await runModule({ preview: { wrapperClass: 'entry-content' } }, nuxt)
+
+    expect(nuxt.options.runtimeConfig.public.contentDashboard).toMatchObject({
+      preview: { wrapperClass: 'entry-content' },
+    })
   })
 
   it('registers every API handler', async () => {

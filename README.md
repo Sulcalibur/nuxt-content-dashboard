@@ -8,9 +8,9 @@ The module adds the dashboard pages, a Nuxt UI layout and an HTTP API:
 
 - list, view, create, rename, edit and delete documents under one content
   directory;
-- a frontmatter form editor (typed fields, draft/published toggle), a styled
-  draft preview and the live page, a changes diff and the Git history with
-  revision restore;
+- a frontmatter form editor (typed fields, draft/published toggle), a split
+  preview (formatted, site style, live page), a changes diff and the Git
+  history with revision restore;
 - a media library with full-text search beside it: upload to a folder under
   `public/`, to Cloudflare R2, to Amazon S3 or to any S3-compatible bucket, and
   insert the file into the document;
@@ -80,6 +80,7 @@ password is configured, and the admin UI then has no styling or behaviour.
 | `gitPush` | `true` | Push the content commit when the branch has a remote upstream |
 | `media.destinations` | one local destination: `public/uploads` | Where uploads can go; the first is the default. See [Media](#media) |
 | `media.maxSize` | `10485760` | Largest upload accepted, in bytes |
+| `preview.wrapperClass` | `prose` | Class on the element that wraps the site-style preview. See [Preview](#preview) |
 
 ## Environment variables
 
@@ -165,6 +166,34 @@ accepted. Object-storage uploads are not committed to Git.
 
 If the site uses `@nuxt/image`, allow the destination's domain in
 `image.domains`.
+
+## Preview
+
+The editor has three layouts: **Write** (editor only), **Split** (editor and
+preview side by side, with a divider you can drag or move with the arrow keys)
+and **Preview**. The preview follows the unsaved text and has three modes:
+
+- **Formatted**: the document as plain HTML in a neutral reading style,
+  independent of the site's design.
+- **Site style**: the document parsed with the MDC parser and rendered through
+  Nuxt Content's `ContentRenderer`, so the site's own components, prose
+  components and CSS apply. The wrapper element gets the `prose` class; set
+  `preview.wrapperClass` to whatever your article markup uses.
+- **Live page**: the saved page in an iframe. It does not show unsaved edits.
+
+Frontmatter is not rendered, and `{{ $doc.x }}` resolves from it. Code blocks
+are not syntax-highlighted in the preview.
+
+Without `@nuxt/content` the preview falls back to plain Markdown: no MDC
+components and no `{{ $doc.x }}` bindings.
+
+Two things to know about content components:
+
+- Nuxt Content registers `components/content/` when the server starts, so
+  restart the dev server after creating that directory.
+- Give content components names that do not collide with other global
+  components. `Card` is also a Nuxt UI component, for example, and MDC may
+  resolve that one instead.
 
 ## How saving works
 

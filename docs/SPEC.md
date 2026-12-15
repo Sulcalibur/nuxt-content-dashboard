@@ -106,6 +106,9 @@ Done when:
 
 ### Phase 2: split preview
 
+Status: built on 2026-12-15 and checked in headless Chromium, against the
+playground and against a minimal app without `@nuxt/content`.
+
 Done when:
 
 - The editor shows the document and its preview side by side (Write / Split /
