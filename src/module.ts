@@ -21,6 +21,11 @@ import {
   type ResolvedMediaOptions,
   type ResolvedMediaS3Destination,
 } from './runtime/server/utils/media-config'
+import {
+  discoverContentComponents,
+  mergePaletteComponents,
+} from './palette-discovery'
+import type { PaletteComponentOption } from './runtime/app/utils/palette'
 
 export type {
   MediaDestination,
@@ -28,6 +33,7 @@ export type {
   MediaOptions,
   MediaS3Destination,
 } from './runtime/server/utils/media-config'
+export type { PaletteComponentOption } from './runtime/app/utils/palette'
 
 export interface ModuleOptions {
   /**
@@ -71,6 +77,12 @@ export interface ModuleOptions {
    * How the preview renders the document.
    */
   preview: PreviewOptions
+  /**
+   * Extra entries for the component palette, for components the dashboard
+   * cannot discover (global components, for example). Entries from the host's
+   * `components/content/` directory are found automatically.
+   */
+  components: PaletteComponentOption[]
 }
 
 export interface PreviewOptions {
@@ -247,14 +259,28 @@ export default defineNuxtModule<ModuleOptions>({
     // user's destinations instead of replaced.
     media: { destinations: [], maxSize: DEFAULT_MEDIA_MAX_SIZE },
     preview: { wrapperClass: 'prose' },
+    // Resolved in setup, like media.destinations: an array default would be
+    // concatenated with the user's entries instead of replaced.
+    components: [],
   },
-  setup(options, nuxt) {
+  async setup(options, nuxt) {
     const logger = useLogger('nuxt-content-dashboard')
     const { resolve: runtimeResolve } = createResolver(import.meta.url)
 
     const adminPath = normalizeAdminPath(options.adminPath)
     const contentDir = resolve(nuxt.options.rootDir, options.contentDir)
     const media = resolveMediaOptions(options.media, nuxt.options.rootDir)
+
+    // Components in `components/content/` are the ones Nuxt Content makes
+    // available to Markdown. They are read here, at build time, the same
+    // moment Nuxt Content registers that directory.
+    const srcDirs = (nuxt.options._layers ?? [])
+      .map((layer) => layer.config.srcDir)
+      .filter((srcDir): srcDir is string => typeof srcDir === 'string')
+    const palette = mergePaletteComponents(
+      await discoverContentComponents(srcDirs),
+      options.components,
+    )
 
     // The MDC preview and the collection schema endpoint both need
     // @nuxt/content's virtual modules, so they are only registered when the
@@ -276,12 +302,13 @@ export default defineNuxtModule<ModuleOptions>({
       options.deployHookUrl ?? process.env.NUXT_CONTENT_DASHBOARD_DEPLOY_HOOK
 
     // Public: the dashboard needs adminPath in the browser to build its links,
-    // the preview needs its wrapper class, and the editor only asks for
-    // collection schemas when the host has @nuxt/content.
+    // the preview needs its wrapper class, the palette its entries, and the
+    // editor only asks for collection schemas when the host has @nuxt/content.
     nuxt.options.runtimeConfig.public.contentDashboard = {
       adminPath,
       content: hasContent,
       preview: { wrapperClass: options.preview.wrapperClass },
+      palette,
     }
 
     // Private: never exposed to the client. contentDir and the media

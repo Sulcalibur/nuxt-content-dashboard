@@ -12,10 +12,15 @@ import {
 } from '#imports'
 import type { ContentDashboardSaveResult, ContentMediaDestination, ContentMediaFile } from '../../composables/useContentDashboardApi'
 import { contentDashboardErrorMessage, formatBytes, useContentDashboardApi } from '../../composables/useContentDashboardApi'
+import type { PaletteComponent } from '../../utils/palette'
+import { findMdcProblems } from '../../utils/mdc'
 
 definePageMeta({ layout: false })
 
-const { adminPath, content: hasContent } = useRuntimeConfig().public.contentDashboard
+const runtimeConfig = useRuntimeConfig().public.contentDashboard
+const { adminPath, content: hasContent } = runtimeConfig
+/** Nuxt widens the generated runtime-config types; the palette is asserted here. */
+const palette = runtimeConfig.palette as unknown as PaletteComponent[]
 const api = useContentDashboardApi()
 
 // The session is checked during SSR too (`useRequestFetch` forwards the
@@ -126,7 +131,82 @@ watch(content, (value) => {
   previewTimer = setTimeout(() => {
     previewContent.value = value
   }, 200)
+  detectSlashCommand()
 })
+
+const isMarkdown = computed(() =>
+  selectedPath.value ? /\.(?:md|mdx)$/i.test(selectedPath.value) : false,
+)
+
+/* ------------------------------- palette --------------------------------- */
+
+const paletteOpen = ref(false)
+const paletteQuery = ref('')
+/** The text an insert replaces; set by the slash command, null otherwise. */
+const paletteRange = ref<{ start: number; end: number } | null>(null)
+
+watch(paletteOpen, (value) => {
+  if (!value) paletteRange.value = null
+})
+
+/**
+ * A `/` typed at the start of a line opens the palette; the text after it
+ * filters the list, and choosing an entry replaces the whole `/text`.
+ */
+function detectSlashCommand() {
+  if (!import.meta.client) return
+  const textarea = document.getElementById('document-content') as HTMLTextAreaElement | null
+  if (!textarea || document.activeElement !== textarea) return
+
+  const caret = textarea.selectionStart
+  const match = /(?:^|\n)\/([\w-]*)$/.exec(content.value.slice(0, caret))
+  if (match) {
+    const typed = match[1] ?? ''
+    paletteQuery.value = typed
+    paletteRange.value = { start: caret - typed.length - 1, end: caret }
+    paletteOpen.value = true
+  } else if (paletteOpen.value) {
+    paletteOpen.value = false
+  }
+}
+
+/** Inserts palette text at the caret, or in place of the slash command. */
+function insertSnippet({ text, caret }: { text: string; caret: number }) {
+  const textarea = document.getElementById('document-content') as HTMLTextAreaElement | null
+  const range = paletteRange.value ?? {
+    start: textarea?.selectionStart ?? content.value.length,
+    end: textarea?.selectionEnd ?? content.value.length,
+  }
+  const before = content.value.slice(0, range.start)
+  const after = content.value.slice(range.end)
+  // Blocks start on their own line.
+  const lead = before && !before.endsWith('\n') ? '\n\n' : ''
+  const trail = after && !after.startsWith('\n') ? '\n' : ''
+
+  content.value = `${before}${lead}${text}${trail}${after}`
+  paletteRange.value = null
+  if (editorTab.value === 'preview') {
+    editorTab.value = layout.value === 'preview' ? 'split' : layout.value
+  }
+
+  const position = before.length + lead.length + caret
+  nextTick(() => {
+    if (!textarea) return
+    textarea.focus()
+    textarea.setSelectionRange(position, position)
+  })
+}
+
+/* --------------------------------- checks -------------------------------- */
+
+const problems = computed(() =>
+  isMarkdown.value
+    ? findMdcProblems(
+        previewContent.value,
+        palette.map((entry) => entry.name),
+      )
+    : [],
+)
 
 const fmVersion = ref(0)
 const restoredCommit = ref('')
@@ -158,6 +238,8 @@ async function selectDocument(path: string, line?: number) {
   saveResult.value = null
   error.value = ''
   restoredCommit.value = ''
+  paletteOpen.value = false
+  paletteRange.value = null
   editorTab.value = layout.value
   loadingDocument.value = true
   try {
@@ -430,6 +512,14 @@ const mediaTruncated = ref(false)
 const mediaPending = ref(false)
 const mediaError = ref('')
 const mediaInput = ref<HTMLInputElement | null>(null)
+/** Set while the palette waits for a file: the media library fills a prop instead of the document. */
+const mediaPick = ref<((url: string, name: string) => void) | null>(null)
+const mediaPicking = computed(() => mediaOpen.value && mediaPick.value !== null)
+
+// Closing the library without choosing leaves nothing waiting for a file.
+watch(mediaOpen, (value) => {
+  if (!value) mediaPick.value = null
+})
 
 const mediaDestinationItems = computed(() =>
   mediaDestinations.value.map((destination) => ({
@@ -485,10 +575,22 @@ async function onMediaPicked(event: Event) {
 }
 
 function insertMedia(file: ContentMediaFile) {
+  mediaOpen.value = false
+  if (mediaPick.value) {
+    const pick = mediaPick.value
+    mediaPick.value = null
+    pick(file.url, file.path.slice(file.path.lastIndexOf('/') + 1))
+    return
+  }
   const name = file.path.slice(file.path.lastIndexOf('/') + 1)
   content.value = `${content.value.replace(/\s*$/, '')}\n\n![${name}](${file.url})\n`
-  mediaOpen.value = false
   setTab('write')
+}
+
+/** Opens the media library for a palette field; `set` receives the chosen file's URL. */
+function pickImage(set: (url: string, name: string) => void) {
+  mediaPick.value = set
+  void openMedia()
 }
 
 async function deleteMedia(file: ContentMediaFile) {
@@ -660,6 +762,16 @@ async function logout() {
                 :aria-pressed="editorTab === tab.value"
                 @click="setTab(tab.value)"
               />
+              <AdminComponentPalette
+                v-model:open="paletteOpen"
+                v-model:query="paletteQuery"
+                :components="palette"
+                :enabled="isMarkdown"
+                :picking="mediaPicking"
+                class="ml-auto"
+                @insert="insertSnippet"
+                @pick-image="pickImage"
+              />
             </div>
 
             <!-- Write, Split, Preview: the editor, the preview, or both side by side -->
@@ -683,6 +795,30 @@ async function logout() {
                   description="Review it, then save to restore that version."
                   class="mx-4 mt-3"
                 />
+                <div
+                  v-if="problems.length"
+                  role="status"
+                  class="border-b border-default px-4 py-2"
+                >
+                  <p class="mb-1 font-mono text-[10px] tracking-wider text-warning uppercase">
+                    Markdown checks
+                  </p>
+                  <ul class="space-y-0.5">
+                    <li v-for="problem of problems.slice(0, 5)" :key="`${problem.line}-${problem.kind}`">
+                      <button
+                        type="button"
+                        class="text-left text-xs text-muted hover:text-default"
+                        @click="focusLine(problem.line)"
+                      >
+                        <span class="font-mono text-dimmed">Line {{ problem.line }}</span>
+                        {{ problem.message }}
+                      </button>
+                    </li>
+                  </ul>
+                  <p v-if="problems.length > 5" class="text-xs text-dimmed">
+                    and {{ problems.length - 5 }} more
+                  </p>
+                </div>
                 <label for="document-content" class="sr-only">Content of {{ selectedPath }}</label>
                 <UTextarea
                   id="document-content"
@@ -828,7 +964,7 @@ async function logout() {
               <p class="truncate font-mono text-xs">{{ file.path }}</p>
               <p class="text-[10px] text-dimmed">{{ formatBytes(file.size) }}</p>
             </div>
-            <UButton icon="i-lucide-corner-down-left" label="Insert" size="xs" color="neutral" variant="ghost" :disabled="!selectedPath" @click="insertMedia(file)" />
+            <UButton icon="i-lucide-corner-down-left" :label="mediaPick ? 'Use' : 'Insert'" size="xs" color="neutral" variant="ghost" :disabled="!selectedPath && !mediaPick" @click="insertMedia(file)" />
             <UButton icon="i-lucide-trash-2" size="xs" color="error" variant="ghost" :aria-label="`Delete ${file.path}`" @click="deleteMedia(file)" />
           </li>
         </ul>

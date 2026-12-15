@@ -62,9 +62,11 @@ Optional: `NUXT_CONTENT_DASHBOARD_SESSION_SECRET`,
 |---|---|
 | `src/module.ts` | Module definition, options, runtimeConfig, page/API registration |
 | `src/runtime/app/pages/admin/` | Dashboard pages (`index.vue`, `login.vue`) |
-| `src/runtime/app/components/` | Admin UI components (shell, document tree, save status, diff, frontmatter, history, preview) |
+| `src/runtime/app/components/` | Admin UI components (shell, document tree, save status, diff, frontmatter, history, preview, palette) |
 | `src/runtime/app/mdc/` | MDC preview, registered only in apps with `@nuxt/content` |
 | `src/runtime/app/composables/` | Typed API client |
+| `src/runtime/app/utils/` | Pure helpers: MDC blocks and checks, palette entries, component source parsing, snippets |
+| `src/palette-discovery.ts` | Reads the host's `components/content/` for the palette |
 | `src/runtime/server/api/` | Admin API handlers under `/api/content-dashboard` |
 | `src/runtime/server/utils/` | Session auth, path safety, document IO, Git/deploy, media destinations and drivers |
 | `playground/app/` | Demo public site (pages, layout, styles) |
@@ -114,6 +116,10 @@ column). Page collections do have `path`, `title`, etc.
   route in an iframe (Live page). The module registers one component under the
   name `AdminPreviewMdc`: the MDC renderer, or `AdminPreviewBasic` (`marked`)
   when the host has no `@nuxt/content`.
+- Palette: `src/palette-discovery.ts` reads the host's `components/content/`
+  at build time and `contentDashboard.components` adds manual entries; both go
+  into public runtime config. The editor inserts MDC blocks built by
+  `utils/mdc.ts` and lists problems found by `findMdcProblems`.
 
 ## Conventions
 

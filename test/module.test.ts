@@ -33,6 +33,7 @@ const defaults: ModuleOptions = {
   gitPush: true,
   media: { destinations: [], maxSize: 10 * 1024 * 1024 },
   preview: { wrapperClass: 'prose' },
+  components: [],
 }
 
 // `getMeta`/`getOptions` are optional on the NuxtModule type but always
@@ -102,6 +103,7 @@ describe('nuxt-content-dashboard module', () => {
       adminPath: '/cms',
       content: true,
       preview: { wrapperClass: 'prose' },
+      palette: [],
     })
     expect(nuxt.options.runtimeConfig.contentDashboard).toMatchObject({
       adminPath: '/cms',
@@ -221,6 +223,27 @@ describe('nuxt-content-dashboard module', () => {
 
     expect(nuxt.options.runtimeConfig.public.contentDashboard).toMatchObject({
       preview: { wrapperClass: 'entry-content' },
+    })
+  })
+
+  it('puts the configured palette entries in public runtime config', async () => {
+    const nuxt = createNuxt()
+
+    await runModule(
+      { components: [{ name: 'u-button', props: { to: 'string' } }] },
+      nuxt,
+    )
+
+    expect(nuxt.options.runtimeConfig.public.contentDashboard).toMatchObject({
+      palette: [
+        {
+          name: 'u-button',
+          label: 'u-button',
+          props: [{ name: 'to', type: 'string', required: false }],
+          slots: [],
+          source: 'option',
+        },
+      ],
     })
   })
 

@@ -123,6 +123,9 @@ Done when:
 
 ### Phase 3: component palette
 
+Status: built on 2026-12-15 and checked in headless Chromium against a host
+component with props and a named slot.
+
 Done when:
 
 - A toolbar button (and `/`) opens a searchable list of insertable components.

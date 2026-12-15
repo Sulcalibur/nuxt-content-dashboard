@@ -9,8 +9,8 @@ The module adds the dashboard pages, a Nuxt UI layout and an HTTP API:
 - list, view, create, rename, edit and delete documents under one content
   directory;
 - a frontmatter form editor (typed fields, draft/published toggle), a split
-  preview (formatted, site style, live page), a changes diff and the Git
-  history with revision restore;
+  preview (formatted, site style, live page), a component palette that inserts
+  MDC blocks, a changes diff and the Git history with revision restore;
 - a media library with full-text search beside it: upload to a folder under
   `public/`, to Cloudflare R2, to Amazon S3 or to any S3-compatible bucket, and
   insert the file into the document;
@@ -81,6 +81,7 @@ password is configured, and the admin UI then has no styling or behaviour.
 | `media.destinations` | one local destination: `public/uploads` | Where uploads can go; the first is the default. See [Media](#media) |
 | `media.maxSize` | `10485760` | Largest upload accepted, in bytes |
 | `preview.wrapperClass` | `prose` | Class on the element that wraps the site-style preview. See [Preview](#preview) |
+| `components` | `[]` | Extra palette entries for components the dashboard cannot discover. See [Components](#components) |
 
 ## Environment variables
 
@@ -194,6 +195,48 @@ Two things to know about content components:
 - Give content components names that do not collide with other global
   components. `Card` is also a Nuxt UI component, for example, and MDC may
   resolve that one instead.
+
+## Components
+
+The **Insert** button (or a `/` at the start of a line) opens a searchable
+palette. It lists every `.vue` file in the host's `components/content/`
+directory, with the props and named slots read from each file, plus plain
+Markdown snippets (heading, image, link, table, code block, quote, list,
+divider, excerpt divider, frontmatter value, styled text).
+
+Choosing a component with props or slots shows a small form and inserts a
+valid MDC block at the cursor:
+
+```mdc
+::smoke-note{title="Hello" type="warning"}
+#footer
+From the footer slot
+::
+```
+
+A prop named `src`, `image`, `img`, `cover`, `thumbnail`, `photo` or `poster`
+is treated as an image: its field has a button that opens the media library.
+A union of string literals becomes a select; arrays and objects are passed as
+JSON.
+
+Components the dashboard cannot discover (global components, for example) can
+be listed by hand:
+
+```ts
+contentDashboard: {
+  components: [
+    { name: 'u-button', label: 'Button', props: { to: 'string', color: 'string' } },
+  ],
+},
+```
+
+While a Markdown document is open, the editor also shows **Markdown checks**:
+component blocks that are never closed, closing markers with nothing to close,
+and component names that are not in the palette. Clicking a check jumps to the
+line.
+
+The prop and slot reading is deliberately light. Anything it cannot read is
+simply not offered; the block can still be inserted and edited by hand.
 
 ## How saving works
 
