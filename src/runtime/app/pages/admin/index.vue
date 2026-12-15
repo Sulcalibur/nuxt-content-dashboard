@@ -250,6 +250,13 @@ async function selectDocument(path: string, line?: number) {
     previewContent.value = document.content
     documentVersion.value = document.version ?? ''
     fmVersion.value++
+    // A draft written against this exact file version can be offered back.
+    const draft = readDraft(document.path)
+    recovered.value =
+      draft && draft.base === (document.version ?? '') && draft.content !== document.content
+        ? draft
+        : null
+    if (!recovered.value) clearDraft(document.path)
     // The schema route only exists in apps with @nuxt/content.
     if (hasContent) {
       try {
@@ -283,7 +290,7 @@ function focusLine(line: number) {
   textarea.scrollTop = Math.max(0, (line - 3) * 28)
 }
 
-async function saveDocument() {
+async function saveDocument(options: { force?: boolean } = {}) {
   if (!selectedPath.value || saving.value) return
   saving.value = true
   error.value = ''
@@ -291,18 +298,149 @@ async function saveDocument() {
     const result = await api.saveDocument(
       selectedPath.value,
       content.value,
-      documentVersion.value || undefined,
+      // Without a version the save overwrites whatever is on disk.
+      options.force ? undefined : documentVersion.value || undefined,
     )
     saveResult.value = result
     documentVersion.value = result.version ?? documentVersion.value
     originalContent.value = content.value
     restoredCommit.value = ''
+    recovered.value = null
+    clearDraft(selectedPath.value)
   } catch (cause) {
     saveResult.value = null
-    error.value = contentDashboardErrorMessage(cause)
+    if (isConflict(cause)) await openConflict()
+    else error.value = contentDashboardErrorMessage(cause)
   } finally {
     saving.value = false
   }
+}
+
+/* ------------------------------ draft recovery --------------------------- */
+
+const DRAFT_PREFIX = 'nuxt-content-dashboard:draft:'
+
+interface StoredDraft {
+  /** Content hash of the file the draft was written against. */
+  base: string
+  content: string
+  savedAt: number
+}
+
+/** A draft found for the open document, offered above the editor. */
+const recovered = ref<StoredDraft | null>(null)
+
+function readDraft(path: string): StoredDraft | null {
+  try {
+    const raw = window.localStorage.getItem(DRAFT_PREFIX + path)
+    const draft = raw ? (JSON.parse(raw) as StoredDraft) : null
+    return draft && typeof draft.content === 'string' ? draft : null
+  } catch {
+    return null
+  }
+}
+
+function clearDraft(path: string | null) {
+  if (!path) return
+  try {
+    window.localStorage.removeItem(DRAFT_PREFIX + path)
+  } catch {
+    // Storage is unavailable; there is nothing to clear.
+  }
+}
+
+// Keep unsaved text in this browser, so a reload or a crash does not lose it.
+let draftTimer: ReturnType<typeof setTimeout> | undefined
+onScopeDispose(() => clearTimeout(draftTimer))
+
+watch([content, originalContent], () => {
+  clearTimeout(draftTimer)
+  draftTimer = setTimeout(() => {
+    const path = selectedPath.value
+    if (!path || !import.meta.client) return
+    try {
+      if (content.value !== originalContent.value) {
+        const draft: StoredDraft = {
+          base: documentVersion.value,
+          content: content.value,
+          savedAt: Date.now(),
+        }
+        window.localStorage.setItem(DRAFT_PREFIX + path, JSON.stringify(draft))
+      } else if (!recovered.value) {
+        clearDraft(path)
+      }
+    } catch {
+      // Storage is full or unavailable; the text stays in the editor.
+    }
+  }, 500)
+})
+
+function restoreDraft() {
+  if (!recovered.value) return
+  content.value = recovered.value.content
+  previewContent.value = content.value
+  fmVersion.value++
+  recovered.value = null
+}
+
+function discardDraft() {
+  clearDraft(selectedPath.value)
+  recovered.value = null
+}
+
+/* -------------------------------- conflict ------------------------------- */
+
+const conflictOpen = ref(false)
+/** The file as it is on disk now, when it changed under the editor. */
+const conflict = ref<{ content: string; version: string } | null>(null)
+
+function isConflict(cause: unknown): boolean {
+  const status = cause as { statusCode?: number; status?: number }
+  return status.statusCode === 409 || status.status === 409
+}
+
+async function openConflict() {
+  if (!selectedPath.value) return
+  try {
+    const disk = await api.getDocument(selectedPath.value)
+    conflict.value = { content: disk.content, version: disk.version ?? '' }
+    conflictOpen.value = true
+  } catch (cause) {
+    error.value = contentDashboardErrorMessage(cause)
+  }
+}
+
+/** The file from disk replaces the editor text. */
+function takeDiskVersion() {
+  if (!conflict.value) return
+  content.value = conflict.value.content
+  originalContent.value = conflict.value.content
+  previewContent.value = conflict.value.content
+  documentVersion.value = conflict.value.version
+  fmVersion.value++
+  conflictOpen.value = false
+  conflict.value = null
+  error.value = ''
+}
+
+/**
+ * The diff shows the editor text against the new disk version. Saving after
+ * that overwrites the disk version, which the person has now seen.
+ */
+function compareWithDisk() {
+  if (!conflict.value) return
+  originalContent.value = conflict.value.content
+  documentVersion.value = conflict.value.version
+  conflictOpen.value = false
+  conflict.value = null
+  error.value = ''
+  setTab('diff')
+}
+
+async function overwriteWithMine() {
+  conflictOpen.value = false
+  conflict.value = null
+  await saveDocument({ force: true })
 }
 
 /* ----------------------------- create page ----------------------------- */
@@ -409,6 +547,7 @@ async function deleteDocument() {
   try {
     saveResult.value = await api.deleteDocument(selectedPath.value)
     deleteOpen.value = false
+    clearDraft(selectedPath.value)
     selectedPath.value = null
     content.value = ''
     originalContent.value = ''
@@ -593,6 +732,72 @@ function pickImage(set: (url: string, name: string) => void) {
   void openMedia()
 }
 
+/* ----------------------------- drop and paste ---------------------------- */
+
+const uploading = ref(0)
+const dragging = ref(false)
+
+/** Uploads image files to the default destination and inserts them at the caret. */
+async function uploadImages(files: File[]) {
+  const images = files.filter((file) => file.type.startsWith('image/'))
+  if (!images.length) return
+
+  try {
+    if (!mediaDestinations.value.length) {
+      const listing = await api.listMedia()
+      mediaDestinations.value = listing.destinations
+      mediaDestination.value = listing.destination
+    }
+  } catch (cause) {
+    error.value = contentDashboardErrorMessage(cause)
+    return
+  }
+
+  const destination =
+    mediaDestinations.value.find((entry) => entry.default)?.id ??
+    mediaDestination.value
+  for (const file of images) {
+    uploading.value++
+    try {
+      const uploaded = await api.uploadMedia(file, { destination })
+      const name = uploaded.path.slice(uploaded.path.lastIndexOf('/') + 1)
+      const text = `![${name}](${uploaded.url})`
+      insertSnippet({ text, caret: text.length })
+    } catch (cause) {
+      error.value = contentDashboardErrorMessage(cause)
+    } finally {
+      uploading.value--
+    }
+  }
+}
+
+function isFileDrag(event: DragEvent): boolean {
+  return event.dataTransfer?.types.includes('Files') ?? false
+}
+
+function onDrop(event: DragEvent) {
+  dragging.value = false
+  const files = [...(event.dataTransfer?.files ?? [])]
+  if (files.length) void uploadImages(files)
+}
+
+function onDragLeave(event: DragEvent) {
+  // Moving onto a child element is not leaving the editor.
+  if (!event.currentTarget || !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) {
+    dragging.value = false
+  }
+}
+
+/** A pasted image is uploaded; text on its own pastes as usual. */
+function onPaste(event: ClipboardEvent) {
+  const images = [...(event.clipboardData?.files ?? [])].filter((file) =>
+    file.type.startsWith('image/'),
+  )
+  if (!images.length) return
+  event.preventDefault()
+  void uploadImages(images)
+}
+
 async function deleteMedia(file: ContentMediaFile) {
   const driver = mediaDestinations.value.find(
     (destination) => destination.id === mediaDestination.value,
@@ -711,7 +916,7 @@ async function logout() {
                   size="sm"
                   :loading="saving"
                   :disabled="!isDirty"
-                  @click="saveDocument"
+                  @click="saveDocument()"
                 />
               </template>
               <USeparator orientation="vertical" class="mx-1 h-5" />
@@ -785,7 +990,17 @@ async function logout() {
                 class="relative flex min-h-0 min-w-0 flex-col"
                 :class="editorTab === 'split' ? 'shrink-0' : 'flex-1'"
                 :style="editorTab === 'split' ? { width: `${splitRatio * 100}%` } : undefined"
+                @dragenter.prevent="dragging = isFileDrag($event)"
+                @dragover.prevent
+                @dragleave.prevent="onDragLeave"
+                @drop.prevent="onDrop"
               >
+                <div
+                  v-if="dragging"
+                  class="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-lg border-2 border-dashed border-primary bg-default/80"
+                >
+                  <p class="text-sm font-medium text-highlighted">Drop images to upload them</p>
+                </div>
                 <UAlert
                   v-if="restoredCommit"
                   color="warning"
@@ -795,6 +1010,20 @@ async function logout() {
                   description="Review it, then save to restore that version."
                   class="mx-4 mt-3"
                 />
+                <UAlert
+                  v-if="recovered"
+                  color="info"
+                  variant="soft"
+                  icon="i-lucide-file-clock"
+                  title="An unsaved draft was found"
+                  :description="`Saved in this browser on ${new Date(recovered.savedAt).toLocaleString()}.`"
+                  class="mx-4 mt-3"
+                >
+                  <template #actions>
+                    <UButton label="Restore draft" size="xs" color="info" variant="solid" @click="restoreDraft" />
+                    <UButton label="Discard" size="xs" color="neutral" variant="ghost" @click="discardDraft" />
+                  </template>
+                </UAlert>
                 <div
                   v-if="problems.length"
                   role="status"
@@ -829,15 +1058,20 @@ async function logout() {
                   :ui="{ base: `h-full min-h-64 resize-none rounded-none border-0 px-5 py-4 font-mono text-[13px] leading-7 focus-visible:ring-0 ${wrap ? '' : 'whitespace-pre overflow-x-auto'}` }"
                   aria-describedby="save-status"
                   spellcheck="false"
-                  @keydown.ctrl.s.prevent="saveDocument"
-                  @keydown.meta.s.prevent="saveDocument"
+                  @paste="onPaste"
+                  @keydown.ctrl.s.prevent="saveDocument()"
+                  @keydown.meta.s.prevent="saveDocument()"
                 />
                 <div v-if="loadingDocument" class="absolute inset-0 grid place-items-center bg-default/60">
                   <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin text-muted" aria-hidden="true" />
                 </div>
                 <footer class="flex flex-wrap items-center justify-between gap-3 border-t border-default px-4 py-2.5">
                   <AdminSaveStatus id="save-status" :result="saveResult" :error="error" />
-                  <div v-if="!saveResult && !error" class="flex items-center gap-4 font-mono text-[11px] text-dimmed">
+                  <p v-if="uploading" class="flex items-center gap-1.5 font-mono text-[11px] text-dimmed" role="status">
+                    <UIcon name="i-lucide-loader-circle" class="size-3 animate-spin" aria-hidden="true" />
+                    Uploading {{ uploading }} {{ uploading === 1 ? 'image' : 'images' }}…
+                  </p>
+                  <div v-else-if="!saveResult && !error" class="flex items-center gap-4 font-mono text-[11px] text-dimmed">
                     <span class="flex items-center gap-1.5">
                       <UKbd value="meta" size="sm" /><UKbd value="S" size="sm" />
                       <span class="ml-1">save</span>
@@ -969,6 +1203,26 @@ async function logout() {
           </li>
         </ul>
         <p v-if="mediaTruncated" class="mt-2 text-xs text-muted">Only the first 10,000 files are listed.</p>
+      </template>
+    </UModal>
+
+    <!-- Conflict: the file changed on disk after it was opened -->
+    <UModal
+      v-model:open="conflictOpen"
+      title="This file changed on disk"
+      description="It was saved after you opened it, so your version is out of date."
+    >
+      <template #body>
+        <p class="text-sm text-default">
+          Nothing is written until you save. Compare first if you are not sure which version to keep.
+        </p>
+      </template>
+      <template #footer>
+        <div class="flex w-full flex-wrap justify-end gap-2">
+          <UButton label="Compare" icon="i-lucide-git-compare" color="neutral" variant="outline" @click="compareWithDisk" />
+          <UButton label="Take the file from disk" color="neutral" variant="soft" @click="takeDiskVersion" />
+          <UButton label="Keep mine and overwrite" color="warning" @click="overwriteWithMine" />
+        </div>
       </template>
     </UModal>
 

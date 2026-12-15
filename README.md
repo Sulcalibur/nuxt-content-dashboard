@@ -17,6 +17,9 @@ The module adds the dashboard pages, a Nuxt UI layout and an HTTP API:
 - every save is written to disk first, then committed with Git (and pushed, and
   optionally deployed) - a Git failure never loses the edit, and a stale editor
   never overwrites a newer file;
+- dropping or pasting an image into the editor uploads it, unsaved text is kept
+  in the browser and offered back after a reload, and a file that changed on
+  disk offers compare, take or overwrite;
 - one shared password protects the dashboard with a signed, httpOnly session
   cookie, rate-limited sign-in and same-origin writes. There are no user
   accounts.
