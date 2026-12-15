@@ -1,70 +1,189 @@
 # Spec: nuxt-content-dashboard
 
-Status: agreed with the owner on 2026-12-13, simplified the same day: the tool
-must "just work as a markdown editor that edits the markdown files and then
-redeploys the updates whilst saving through Git". This supersedes the open
-questions in `docs/BRIEF.md`.
+Status: updated with the owner on 2026-12-15. It replaces the 2026-12-13 spec,
+which is kept in Git history. `docs/BRIEF.md` is the original project brief and
+stays as history.
 
 ## Problem
 
-Editing the Markdown files that feed Nuxt Content requires a text editor, a
+Editing the Markdown files that feed Nuxt Content normally means a text editor, a
 commit and a deploy. The owner wants a small, reusable Nuxt module that puts a
-Markdown editor at `/admin`: it edits the content files, saves through Git, and
-triggers a redeploy.
+content dashboard at `/admin`: it edits the content files, saves through Git,
+triggers a redeploy, and stays minimal enough that someone who does not write
+code can use it.
+
+## Position
+
+Nuxt Studio is the official free, open-source editor for Nuxt Content. This
+module is deliberately not a copy of it. The differences the owner wants to keep:
+
+- **One shared password** instead of OAuth or a Git-provider login.
+- **Plain `git`** on the server, against any remote including self-hosted and
+  SSH remotes, instead of the GitHub or GitLab API.
+- **A smaller surface**: a focused editor, not a visual page builder.
+- **R2 and S3 media**, so uploads do not have to live in the repository.
 
 ## Decisions
 
-- **Module name:** `nuxt-content-dashboard` (free on npm; `nuxt-cms` and
-  `nuxt-content-editor` are taken).
+Carried from 2026-12-13 and still true:
+
+- **Module name:** `nuxt-content-dashboard` (free on npm).
 - **Scope:** dashboard UI + HTTP API. Public site rendering stays in the
   playground.
 - **Admin location:** `/admin` by default (`adminPath` module option).
 - **Auth:** one shared password (`NUXT_CONTENT_DASHBOARD_PASSWORD`), signed
   httpOnly cookie session. No accounts.
-- **Editor v1:** list, view, edit, create, rename and delete Markdown documents.
-  No media uploads, no publish workflow UI — `draft` is just a frontmatter key
-  you can type.
 - **Saving:** write the file, then `git add <file>`, `git commit`, and `git push`
   when a remote is configured. If Git fails, the file is still saved and the
   error is shown; nothing is silently lost.
-- **Redeploy:** after a successful push, POST to `deployHookUrl` when set
-  (`NUXT_CONTENT_DASHBOARD_DEPLOY_HOOK`, e.g. a Coolify deploy webhook).
+- **Redeploy:** after a successful push, POST to `deployHookUrl` when set.
   Otherwise the push itself is the deploy trigger.
 - **Deployment:** both. The public site can be static (`pnpm generate`); admin
   writes and Git pushes need a Node server with a checkout.
-- **Sample content:** the playground uses the current Sulcalibur Directus
-  content, imported once (blog posts + categories, photos, micro posts, site
-  settings / home). DayDeskr copy is replaced.
-- **Git:** this checkout is a repository with a baseline commit.
+- **Sample content:** the playground uses the imported Sulcalibur content.
+
+Added on 2026-12-15:
+
+- **Media never goes to `content/`.** The site does not serve that directory, so
+  uploads go to configured destinations: folders under `public/`, or
+  S3-compatible object storage (Cloudflare R2 first, Amazon S3 by the same
+  driver).
+- **The preview renders MDC with the host's own components** (`@nuxtjs/mdc` and
+  `ContentRenderer`), not a generic Markdown renderer.
+- **The editor offers a component palette** built from the host's
+  `components/content/` directory plus module options.
+- **Everything listed under "Polish" is in scope.**
+
+## Baseline: built and verified
+
+- List, view, create, rename, edit and delete documents under one content
+  directory; `.md`, `.mdx`, `.json`, `.yml`, `.yaml` only.
+- Tabbed editor: edit, preview (styled draft or live page), changes against the
+  saved version, frontmatter form, Git history with revision restore.
+- Draft/published toggle, save status (saved, committed, pushed, deployed),
+  unsaved-changes guard, `Cmd`/`Ctrl`+`S`.
+- Sidebar tree grouped by folder, with a filter, full-text search and
+  jump-to-line.
+- Optimistic concurrency: a content hash is sent on save and a stale editor gets
+  a 409 instead of overwriting.
+- Rate-limited sign-in, same-origin writes, path safety (no `..`, absolute paths,
+  null bytes, symlink escapes or unknown extensions).
+- Media library writing to `content/` (replaced in phase 1).
+- Vitest unit tests and a GitHub Actions workflow (lint, typecheck, test, build,
+  generate).
+
+## Work stream
+
+Each phase ships on its own: spec, tests, README, decision log entry.
+
+### Phase 1: media destinations
+
+Uploads go to a destination the site owner configures; the editor picks one in
+the media library and inserts the resulting public URL into the Markdown.
+
+Done when:
+
+- With no `media` option, an upload lands in `public/uploads/<folder>/<name>`,
+  is committed to Git, and its inserted URL (`/uploads/...`) returns 200 from
+  the public site.
+- With an `s3` destination pointing at R2, an upload is stored under the bucket
+  prefix, is not committed to Git, and its inserted URL is
+  `<publicUrl>/<prefix>/<file>`.
+- `GET /media?destination=<id>` lists one destination's files as
+  `{ path, url, size }`; an unknown id is a 400.
+- `DELETE /media?destination=<id>&path=<path>` removes the file, and commits the
+  deletion for a local destination.
+- File names are slugified and made unique; only allow-listed extensions are
+  accepted; an upload over `media.maxSize` is a 413.
+- S3 credentials come from `NUXT_CONTENT_DASHBOARD_MEDIA_<ID>_ACCESS_KEY_ID` and
+  `NUXT_CONTENT_DASHBOARD_MEDIA_<ID>_SECRET_ACCESS_KEY` and never reach the
+  browser.
+- Unit tests cover destination resolution, path safety, naming and URL building.
+
+### Phase 2: split preview
+
+Done when:
+
+- The editor shows the document and its preview side by side (Write / Split /
+  Preview) with a draggable divider.
+- The preview has three modes: **Formatted** (parsed Markdown, no site CSS),
+  **Site style** (rendered through `ContentRenderer` with the host's components
+  and CSS inside a configurable wrapper) and **Live page** (the saved route in
+  an iframe).
+- Frontmatter is not rendered, and `{{ $doc.x }}` resolves from it.
+- The preview follows the unsaved text as it is typed.
+- Without `@nuxt/content`, the module falls back to a plain Markdown renderer.
+
+### Phase 3: component palette
+
+Done when:
+
+- A toolbar button (and `/`) opens a searchable list of insertable components.
+- The list is built from the host's `components/content/*.vue` (name and props)
+  plus module-option entries, and includes built-in snippets for common
+  Markdown and MDC constructs.
+- Choosing a component with props shows a form and inserts valid MDC at the
+  cursor; image props open the media picker.
+- The editor flags unknown component names and unclosed blocks.
+
+### Phase 4: polish
+
+Each item is its own change:
+
+- **Drag, drop and paste:** dropping or pasting an image into the editor uploads
+  it to the default destination and inserts it.
+- **Draft recovery:** unsaved text is kept in `localStorage` per document and
+  offered back after a reload.
+- **Conflict dialog:** a 409 offers reload, overwrite or compare instead of an
+  error line.
+- **Collection-aware "New document":** the templates come from the host's
+  collections and their schema, not four fixed choices.
+- **Schema-driven frontmatter:** dates, enums, arrays and image fields, with
+  comments preserved.
+- **JSON and YAML files:** validated and formatted, with a structured view.
+- **Link and image check:** internal links and image URLs are checked before
+  saving.
+- **Commit options:** a custom message, commit-only or commit-and-push, and an
+  author name.
+- **Self-contained styles:** the dashboard ships its own CSS, so consumers do
+  not add a Tailwind `@source` line.
+- **SVG uploads:** sanitised, or restricted by an upload policy.
 
 ## Architecture
 
 Nuxt module layout (`@nuxt/module-builder`):
 
 ```
-src/module.ts                  # module definition + options
-src/runtime/app/pages/admin/    # dashboard pages (login, list, editor)
-src/runtime/app/components/admin/
-src/runtime/app/composables/
-src/runtime/server/api/        # admin API handlers
-src/runtime/server/utils/      # auth, path safety, git, frontmatter
-playground/                    # demo app: public site + content
-  app/ content/ public/uploads/ content.config.ts nuxt.config.ts
-docs/
+src/module.ts                  module definition, options, runtime config, registration
+src/runtime/app/pages/admin/   dashboard pages (index, login)
+src/runtime/app/components/    AdminShell, document tree, save status, diff,
+                               frontmatter editor, history
+src/runtime/app/composables/   typed API client
+src/runtime/server/api/        admin API handlers
+src/runtime/server/utils/      auth, session, path safety, documents, git,
+                               media destinations and drivers
+playground/                    demo app: public site + content
+test/                          Vitest unit tests
+docs/                          this spec, the original brief, the decision log
 ```
 
-### Module options
+## Module options
 
 | Option | Default | Purpose |
 |---|---|---|
 | `adminPath` | `/admin` | Where the dashboard is mounted |
-| `contentDir` | `<root>/content` | Directory of Markdown documents to edit |
-| `password` | env `NUXT_CONTENT_DASHBOARD_PASSWORD` | Shared password (option fallback is dev only) |
+| `contentDir` | `<root>/content` | Directory of documents to edit |
+| `password` | env `NUXT_CONTENT_DASHBOARD_PASSWORD` | Shared password (option is a dev fallback) |
 | `sessionSecret` | env `NUXT_CONTENT_DASHBOARD_SESSION_SECRET` | Cookie signing |
 | `deployHookUrl` | env `NUXT_CONTENT_DASHBOARD_DEPLOY_HOOK` | POSTed after a successful push |
 | `gitPush` | `true` | Push after commit when a remote exists |
+| `media.destinations` | one local destination, `public/uploads` | Where uploads can go |
+| `media.maxSize` | `10485760` | Largest upload accepted, in bytes |
 
-### API
+Planned: `preview` (wrapper class for the site-style preview) and `components`
+(extra palette entries).
+
+## API
 
 All routes under `/api/content-dashboard`, JSON, cookie auth except login.
 
@@ -73,60 +192,50 @@ All routes under `/api/content-dashboard`, JSON, cookie auth except login.
 | POST | `/login` | `{ password }` → session cookie |
 | POST | `/logout` | Clear session |
 | GET | `/session` | `{ authenticated }` |
-| GET | `/documents` | List Markdown documents |
-| GET | `/documents/[...path]` | Raw file content |
-| PUT | `/documents/[...path]` | Save → git commit/push → deploy hook |
+| GET | `/search?q=` | Full-text matches across documents |
+| GET | `/media?destination=` | Destinations and one destination's files |
+| POST | `/media` | Upload one file (`file`, `destination`, optional `directory`) |
+| DELETE | `/media?destination=&path=` | Delete one file |
+| GET | `/documents` | List document paths |
+| GET | `/documents/<path>` | `{ path, content, version }` |
+| PUT | `/documents/<path>` | Save `{ content, version? }`; 409 when stale |
 | POST | `/documents` | Create `{ path, content }` |
-| DELETE | `/documents/[...path]` | Delete (git rm) |
-| POST | `/documents/[...path]/rename` | `{ to }` (git mv) |
+| DELETE | `/documents/<path>` | Delete |
+| POST | `/documents/<path>/rename` | `{ to }` |
+| GET | `/documents/<path>/history` | Git history of the file |
+| GET | `/documents/<path>/revision?commit=` | The file at one commit |
+| GET | `/schema?path=` | Collection and indexed fields (only with `@nuxt/content`) |
 
 Security rules:
 
-- Every path is normalised and resolved; `..`, absolute paths, null bytes and
-  symlink escapes outside `contentDir` are rejected (403).
-- Only `.md`, `.mdx`, `.json`, `.yml`, `.yaml` are editable.
-- Password comparison is constant-time; cookie is httpOnly, sameSite=lax,
+- Every document and media path is normalised and resolved; `..`, absolute
+  paths, null bytes and symlink escapes outside the destination are rejected.
+- Only the listed document extensions and the media extensions are accepted.
+- Password comparison is constant-time; the cookie is httpOnly, `sameSite=lax`,
   secure in production, 7-day expiry, HMAC signed.
 - API returns 401 when unauthenticated; admin pages redirect to login.
-- The Git work tree is found by walking up from `contentDir` to the nearest
-  `.git`; only the edited file is staged, never `git add -A`.
-
-### Save result
-
-`{ saved: true, committed: true|false, pushed: true|false, deployed: true|false,
-commit: 'abc1234', warnings: [] }` so the editor can show exactly how far the
-save got.
+- The Git work tree is found by walking up from the edited directory; only the
+  edited file is staged, never `git add -A`.
 
 ## Playground
 
-Content imported from the Sulcalibur Directus instance (`cms.sulcalibur.com`):
-
-- `content/blog/<slug>.md` (7 posts; categories, cover, dates, style fields in
-  frontmatter). Inline images keep their source URLs: the CMS files are not
-  publicly readable, so their bytes cannot be fetched.
-- `content/categories/<slug>.json` (5 categories).
-- `content/photos/test-photo.md` and `content/micro-posts/*.md`.
-- `content/landing/site-settings.json` and `home.json`.
-
-Public pages: home with the site-settings hero, blog index and post, category,
-photos, micro posts, search, and `/landing/[slug]` for the JSON collection.
-Sidebar from the content tree, full depth, no duplicate index entries.
-
-Public features: `@nuxt/fonts`, Content search page, categories, RSS feed,
-sitemap and robots. `pnpm generate` must pass (no dead links, index documents
-for directory links, admin routes excluded from prerender).
+Content imported from the Sulcalibur Directus instance: blog posts, categories,
+a photo, a micro post, and site settings / home as JSON. Public pages: home,
+blog index and post, category, photos, micro posts, search, and
+`/landing/[slug]`. `pnpm generate` must pass.
 
 ## Quality bar
 
-- ESLint + Prettier, `vue-tsc` typecheck, Vitest unit tests (path safety,
-  session signing, frontmatter handling, module options).
-- GitHub Actions CI: install, lint, typecheck, test, build, generate.
-- `README.md`: install, options, env vars, Node requirement for admin writes.
-- Verified in `pnpm dev`: log in, edit, save, create, rename, delete; the Git
-  commit appears; public pages render imported content.
+- ESLint + Prettier, `vue-tsc` typecheck, Vitest unit tests for every server
+  util, GitHub Actions CI (install, lint, typecheck, test, build, generate).
+- `README.md` documents install, options, env vars, media destinations and the
+  Node requirement for admin writes.
+- Each phase is verified in `pnpm dev` before it is called done.
 
 ## Out of scope
 
-- User accounts/roles, revision history beyond Git, comments, i18n.
-- Media uploads in the admin (v1).
+- User accounts and roles, comments, i18n of the dashboard UI.
+- Revision history beyond Git.
+- A visual page builder or a Notion-style editor.
+- OAuth or Git-provider logins (the point of this module is one password).
 - Directus sync (one-off import only).
