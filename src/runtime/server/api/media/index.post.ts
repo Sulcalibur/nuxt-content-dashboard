@@ -3,6 +3,7 @@ import { createError, defineEventHandler, readMultipartFormData } from 'h3'
 import { useRuntimeConfig } from '#imports'
 import { dashboardRequireSession } from '../../utils/auth'
 import { commitContentChange, noGitChange } from '../../utils/git'
+import { isSvgPath } from '../../utils/links'
 import {
   mediaExists,
   resolveMediaDestination,
@@ -36,7 +37,7 @@ export default defineEventHandler(async (event) => {
   const directory = field('directory').replace(/^\/+|\/+$/g, '')
 
   // Uploads are capped independently of the destination's free space.
-  const { maxSize } = mediaOptions
+  const { maxSize, svg } = mediaOptions
   if (file.data.length > maxSize) {
     throw createError({
       statusCode: 413,
@@ -58,6 +59,16 @@ export default defineEventHandler(async (event) => {
       statusCode: 400,
       statusMessage: 'Bad Request',
       message: error.message,
+    })
+  }
+
+  // An SVG is served from the site's own origin and can carry scripts.
+  if (svg === 'block' && isSvgPath(path)) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Bad Request',
+      message:
+        'SVG uploads are turned off. Set contentDashboard.media.svg to "allow" to accept them.',
     })
   }
 

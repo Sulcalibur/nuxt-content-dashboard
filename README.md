@@ -20,6 +20,8 @@ The module adds the dashboard pages, a Nuxt UI layout and an HTTP API:
 - dropping or pasting an image into the editor uploads it, unsaved text is kept
   in the browser and offered back after a reload, and a file that changed on
   disk offers compare, take or overwrite;
+- commit options (message, push or not, author) and a check of internal links
+  and images;
 - one shared password protects the dashboard with a signed, httpOnly session
   cookie, rate-limited sign-in and same-origin writes. There are no user
   accounts.
@@ -83,6 +85,7 @@ password is configured, and the admin UI then has no styling or behaviour.
 | `gitPush` | `true` | Push the content commit when the branch has a remote upstream |
 | `media.destinations` | one local destination: `public/uploads` | Where uploads can go; the first is the default. See [Media](#media) |
 | `media.maxSize` | `10485760` | Largest upload accepted, in bytes |
+| `media.svg` | `block` | Whether SVG files may be uploaded (`allow` to accept them) |
 | `preview.wrapperClass` | `prose` | Class on the element that wraps the site-style preview. See [Preview](#preview) |
 | `components` | `[]` | Extra palette entries for components the dashboard cannot discover. See [Components](#components) |
 
@@ -168,6 +171,9 @@ configuration. File names are slugified and made unique, the content type comes
 from the extension, and only image, PDF, video and audio extensions are
 accepted. Object-storage uploads are not committed to Git.
 
+SVG uploads are **off by default**: an SVG is served from the site's own origin
+and can carry scripts. Set `media.svg: 'allow'` to accept them.
+
 If the site uses `@nuxt/image`, allow the destination's domain in
 `image.domains`.
 
@@ -235,8 +241,10 @@ contentDashboard: {
 
 While a Markdown document is open, the editor also shows **Markdown checks**:
 component blocks that are never closed, closing markers with nothing to close,
-and component names that are not in the palette. Clicking a check jumps to the
-line.
+component names that are not in the palette, internal links with no document
+behind them, and images that are not in a local media destination. Clicking a
+check jumps to the line. External links and images outside the configured
+destinations are not checked.
 
 The prop and slot reading is deliberately light. Anything it cannot read is
 simply not offered; the block can still be inserted and edited by hand.
@@ -271,6 +279,18 @@ hook become entries in `warnings`; the file stays saved.
 
 Renames and deletes use `git mv` / `git rm` when the content directory is in a
 repository, then commit (and push) under the same rules.
+
+### Commit options
+
+The button next to **Save** sets, for the next save or new document:
+
+- **Commit message**: the default is `content: update <path>` (or `create`).
+- **Push after committing**: on by default; the module's `gitPush` option sets
+  the initial value.
+- **Author name and email**: optional, and remembered in the browser. Both are
+  needed, or neither; empty uses the repository's configured Git user. The
+  author applies to that one commit only (`git -c user.name=… -c user.email=…`);
+  the repository configuration is not changed.
 
 ## Security
 
@@ -316,13 +336,14 @@ required except where noted.
 | GET | `/session` | `{ authenticated }` (no auth: answers `false`) |
 | GET | `/documents` | List relative document paths |
 | GET | `/documents/<path>` | `{ path, content, version }` |
-| PUT | `/documents/<path>` | Save `{ content, version? }`; 409 when `version` is stale |
-| POST | `/documents` | Create `{ path, content }` |
+| PUT | `/documents/<path>` | Save `{ content, version?, message?, push?, author? }`; 409 when `version` is stale |
+| POST | `/documents` | Create `{ path, content, message?, push?, author? }` |
 | DELETE | `/documents/<path>` | Delete |
 | POST | `/documents/<path>/rename` | Rename `{ to }` |
 | GET | `/documents/<path>/history` | Git history of the file |
 | GET | `/documents/<path>/revision?commit=` | The file at one commit |
 | GET | `/search?q=` | Full-text matches across documents |
+| POST | `/check` | `{ path, content }` → internal links and images that do not resolve |
 | GET | `/media?destination=` | Destinations and one destination's files (the default when omitted) |
 | POST | `/media` | Upload one file (multipart `file`, `destination`, optional `directory`) |
 | DELETE | `/media?destination=&path=` | Delete one file |

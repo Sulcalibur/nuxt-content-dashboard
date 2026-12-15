@@ -71,7 +71,7 @@ function s3Destination(
 function options(
   ...destinations: ResolvedMediaOptions['destinations']
 ): ResolvedMediaOptions {
-  return { destinations, maxSize: 1024 }
+  return { destinations, maxSize: 1024, svg: 'block' }
 }
 
 beforeEach(() => {

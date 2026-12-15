@@ -31,7 +31,7 @@ const defaults: ModuleOptions = {
   adminPath: '/admin',
   contentDir: 'content',
   gitPush: true,
-  media: { destinations: [], maxSize: 10 * 1024 * 1024 },
+  media: { destinations: [], maxSize: 10 * 1024 * 1024, svg: 'block' },
   preview: { wrapperClass: 'prose' },
   components: [],
 }
@@ -102,6 +102,7 @@ describe('nuxt-content-dashboard module', () => {
     expect(nuxt.options.runtimeConfig.public.contentDashboard).toEqual({
       adminPath: '/cms',
       content: true,
+      gitPush: true,
       preview: { wrapperClass: 'prose' },
       palette: [],
     })
@@ -259,6 +260,7 @@ describe('nuxt-content-dashboard module', () => {
       'post /api/content-dashboard/logout',
       'get /api/content-dashboard/session',
       'get /api/content-dashboard/search',
+      'post /api/content-dashboard/check',
       'get /api/content-dashboard/media',
       'post /api/content-dashboard/media',
       'delete /api/content-dashboard/media',
@@ -279,6 +281,7 @@ describe('resolveMediaOptions', () => {
   it('defaults to public/uploads, committed to Git', () => {
     const expected = {
       maxSize: 10 * 1024 * 1024,
+      svg: 'block',
       destinations: [
         {
           id: 'uploads',
@@ -447,5 +450,10 @@ describe('resolveMediaOptions', () => {
   it('rejects a max size that is not a whole number of bytes', () => {
     expect(() => resolveMediaOptions({ maxSize: 0 }, root)).toThrow(/maxSize/)
     expect(() => resolveMediaOptions({ maxSize: 1.5 }, root)).toThrow(/maxSize/)
+  })
+
+  it('blocks SVG uploads unless they are allowed', () => {
+    expect(resolveMediaOptions({}, root).svg).toBe('block')
+    expect(resolveMediaOptions({ svg: 'allow' }, root).svg).toBe('allow')
   })
 })

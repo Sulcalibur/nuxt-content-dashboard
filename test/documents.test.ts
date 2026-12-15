@@ -8,6 +8,7 @@ import {
   searchContentDocuments,
 } from '../src/runtime/server/utils/documents'
 import {
+  commitContentChange,
   contentFileHistory,
   contentFileRevision,
 } from '../src/runtime/server/utils/git'
@@ -85,5 +86,26 @@ describe('git history', () => {
   it('returns null outside a repository', async () => {
     const root = contentDir()
     await expect(contentFileHistory({ contentDir: root, filePath: join(root, 'blog', 'hello.md') })).resolves.toBeNull()
+  })
+
+  it('commits as the given author without changing the repository config', async () => {
+    const root = repository()
+    const filePath = join(root, 'blog', 'hello.md')
+    writeFileSync(filePath, '# Hello again\n')
+
+    const result = await commitContentChange({
+      contentDir: root,
+      filePath,
+      message: 'content: update blog/hello.md',
+      gitPush: false,
+      author: { name: 'Ada', email: 'ada@example.com' },
+    })
+
+    expect(result.committed).toBe(true)
+    const run = (...args: string[]) =>
+      execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+    expect(run('log', '-1', '--format=%an <%ae>')).toBe('Ada <ada@example.com>')
+    expect(run('log', '-1', '--format=%s')).toBe('content: update blog/hello.md')
+    expect(run('config', 'user.name')).toBe('Test')
   })
 })

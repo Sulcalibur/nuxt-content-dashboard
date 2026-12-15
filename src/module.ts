@@ -240,7 +240,11 @@ export function resolveMediaOptions(
     )
   })
 
-  return { destinations: resolved, maxSize }
+  return {
+    destinations: resolved,
+    maxSize,
+    svg: media?.svg === 'allow' ? 'allow' : 'block',
+  }
 }
 
 export default defineNuxtModule<ModuleOptions>({
@@ -257,7 +261,7 @@ export default defineNuxtModule<ModuleOptions>({
     gitPush: true,
     // Resolved in setup: an array default would be concatenated with the
     // user's destinations instead of replaced.
-    media: { destinations: [], maxSize: DEFAULT_MEDIA_MAX_SIZE },
+    media: { destinations: [], maxSize: DEFAULT_MEDIA_MAX_SIZE, svg: 'block' },
     preview: { wrapperClass: 'prose' },
     // Resolved in setup, like media.destinations: an array default would be
     // concatenated with the user's entries instead of replaced.
@@ -307,6 +311,7 @@ export default defineNuxtModule<ModuleOptions>({
     nuxt.options.runtimeConfig.public.contentDashboard = {
       adminPath,
       content: hasContent,
+      gitPush: options.gitPush,
       preview: { wrapperClass: options.preview.wrapperClass },
       palette,
     }
@@ -385,6 +390,7 @@ export default defineNuxtModule<ModuleOptions>({
     addApiHandler('/logout', 'post', 'logout.post')
     addApiHandler('/session', 'get', 'session.get')
     addApiHandler('/search', 'get', 'search.get')
+    addApiHandler('/check', 'post', 'check.post')
     addApiHandler('/media', 'get', 'media/index.get')
     addApiHandler('/media', 'post', 'media/index.post')
     addApiHandler('/media', 'delete', 'media/index.delete')

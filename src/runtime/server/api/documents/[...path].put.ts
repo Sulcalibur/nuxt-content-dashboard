@@ -1,6 +1,7 @@
 import { createError, defineEventHandler, readValidatedBody } from 'h3'
 import { useRuntimeConfig } from '#imports'
 import { dashboardRequireSession } from '../../utils/auth'
+import { readCommitOptions } from '../../utils/commit-options'
 import {
   contentDocumentExists,
   documentPathParam,
@@ -19,7 +20,7 @@ export default defineEventHandler(async (event) => {
   const filePath = safeDocumentPath(contentDir, documentPathParam(event))
   const existed = await contentDocumentExists(filePath)
 
-  const { content, version } = await readValidatedBody(event, (value) => {
+  const { content, version, commit } = await readValidatedBody(event, (value) => {
     if (
       !value ||
       typeof value !== 'object' ||
@@ -31,6 +32,7 @@ export default defineEventHandler(async (event) => {
     return {
       content: body.content,
       version: typeof body.version === 'string' ? body.version : undefined,
+      commit: readCommitOptions(value),
     }
   })
 
@@ -55,9 +57,12 @@ export default defineEventHandler(async (event) => {
   const gitResult = await commitContentChange({
     contentDir,
     filePath,
-    message: `content: ${existed ? 'update' : 'create'} ${relativePath}`,
-    gitPush,
+    message:
+      commit.message ??
+      `content: ${existed ? 'update' : 'create'} ${relativePath}`,
+    gitPush: commit.push ?? gitPush,
     deployHookUrl,
+    author: commit.author,
   })
 
   return { saved: true, version: contentVersion(content), ...gitResult }

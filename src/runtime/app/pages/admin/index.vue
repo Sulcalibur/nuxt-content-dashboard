@@ -199,7 +199,7 @@ function insertSnippet({ text, caret }: { text: string; caret: number }) {
 
 /* --------------------------------- checks -------------------------------- */
 
-const problems = computed(() =>
+const mdcProblems = computed(() =>
   isMarkdown.value
     ? findMdcProblems(
         previewContent.value,
@@ -207,6 +207,71 @@ const problems = computed(() =>
       )
     : [],
 )
+
+/** Links and images of the unsaved text that do not resolve on disk. */
+const linkProblems = ref<Array<{ line: number; kind: string; message: string }>>([])
+let checkTimer: ReturnType<typeof setTimeout> | undefined
+onScopeDispose(() => clearTimeout(checkTimer))
+
+watch([previewContent, selectedPath], () => {
+  clearTimeout(checkTimer)
+  checkTimer = setTimeout(async () => {
+    const path = selectedPath.value
+    if (!path || !isMarkdown.value) {
+      linkProblems.value = []
+      return
+    }
+    try {
+      linkProblems.value = (await api.checkReferences(path, previewContent.value)).problems
+    } catch {
+      // The check is a hint; a failure must not get in the way of editing.
+      linkProblems.value = []
+    }
+  }, 600)
+})
+
+const problems = computed(() =>
+  [...mdcProblems.value, ...linkProblems.value].sort((a, b) => a.line - b.line),
+)
+
+/* ----------------------------- commit options ---------------------------- */
+
+const AUTHOR_KEY = 'nuxt-content-dashboard:author'
+const PUSH_KEY = 'nuxt-content-dashboard:push'
+
+const commitOpen = ref(false)
+const commitMessage = ref('')
+const commitPush = ref(runtimeConfig.gitPush)
+const authorName = ref('')
+const authorEmail = ref('')
+
+/** Both author fields are needed, or neither. */
+const authorIncomplete = computed(
+  () => Boolean(authorName.value.trim()) !== Boolean(authorEmail.value.trim()),
+)
+
+/** What the next save sends; an empty message or author uses the defaults. */
+function commitOptions() {
+  const name = authorName.value.trim()
+  const email = authorEmail.value.trim()
+  return {
+    message: commitMessage.value.trim() || undefined,
+    push: commitPush.value,
+    author: name && email ? { name, email } : undefined,
+  }
+}
+
+watch([commitPush, authorName, authorEmail], () => {
+  try {
+    window.localStorage.setItem(PUSH_KEY, String(commitPush.value))
+    window.localStorage.setItem(
+      AUTHOR_KEY,
+      JSON.stringify({ name: authorName.value, email: authorEmail.value }),
+    )
+  } catch {
+    // Storage is unavailable; the options last for this visit only.
+  }
+})
 
 const fmVersion = ref(0)
 const restoredCommit = ref('')
@@ -300,6 +365,7 @@ async function saveDocument(options: { force?: boolean } = {}) {
       content.value,
       // Without a version the save overwrites whatever is on disk.
       options.force ? undefined : documentVersion.value || undefined,
+      commitOptions(),
     )
     saveResult.value = result
     documentVersion.value = result.version ?? documentVersion.value
@@ -307,6 +373,8 @@ async function saveDocument(options: { force?: boolean } = {}) {
     restoredCommit.value = ''
     recovered.value = null
     clearDraft(selectedPath.value)
+    // The message described this save only.
+    commitMessage.value = ''
   } catch (cause) {
     saveResult.value = null
     if (isConflict(cause)) await openConflict()
@@ -501,11 +569,12 @@ async function createDocument() {
   creating.value = true
   error.value = ''
   try {
-    const result = await api.createDocument(path, templateContent())
+    const result = await api.createDocument(path, templateContent(), commitOptions())
     createOpen.value = false
     await refreshDocuments()
     await selectDocument(path)
     saveResult.value = result
+    commitMessage.value = ''
   } catch (cause) {
     error.value = contentDashboardErrorMessage(cause)
   } finally {
@@ -636,6 +705,20 @@ onMounted(() => {
   }
   if (storedSplit >= 0.2 && storedSplit <= 0.8) splitRatio.value = storedSplit
   editorTab.value = layout.value
+
+  // Commit options: the push choice and the author are remembered.
+  const storedPush = window.localStorage.getItem(PUSH_KEY)
+  if (storedPush === 'true' || storedPush === 'false') commitPush.value = storedPush === 'true'
+  try {
+    const author = JSON.parse(window.localStorage.getItem(AUTHOR_KEY) ?? 'null') as {
+      name?: string
+      email?: string
+    } | null
+    authorName.value = author?.name ?? ''
+    authorEmail.value = author?.email ?? ''
+  } catch {
+    // A stored value that is not JSON is ignored.
+  }
 })
 onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
 
@@ -700,6 +783,8 @@ async function onMediaPicked(event: Event) {
   const input = event.target as HTMLInputElement
   const files = [...(input.files ?? [])]
   input.value = ''
+  // The list refresh clears the error slot, so an upload failure is re-applied.
+  let failure = ''
   for (const file of files) {
     try {
       await api.uploadMedia(file, {
@@ -707,10 +792,11 @@ async function onMediaPicked(event: Event) {
         directory: mediaFolder.value.trim(),
       })
     } catch (cause) {
-      mediaError.value = contentDashboardErrorMessage(cause)
+      failure = contentDashboardErrorMessage(cause)
     }
   }
   await refreshMedia()
+  if (failure) mediaError.value = failure
 }
 
 function insertMedia(file: ContentMediaFile) {
@@ -808,12 +894,14 @@ async function deleteMedia(file: ContentMediaFile) {
       : 'The deletion is committed to Git.'
   if (!window.confirm(`Delete ${file.path}? ${note}`)) return
   mediaError.value = ''
+  let failure = ''
   try {
     await api.deleteMedia(mediaDestination.value, file.path)
   } catch (cause) {
-    mediaError.value = contentDashboardErrorMessage(cause)
+    failure = contentDashboardErrorMessage(cause)
   }
   await refreshMedia()
+  if (failure) mediaError.value = failure
 }
 
 /* --------------------------------- logout --------------------------------- */
@@ -915,9 +1003,28 @@ async function logout() {
                   label="Save"
                   size="sm"
                   :loading="saving"
-                  :disabled="!isDirty"
+                  :disabled="!isDirty || authorIncomplete"
                   @click="saveDocument()"
                 />
+                <UPopover v-model:open="commitOpen" :content="{ align: 'end' }">
+                  <UTooltip text="Commit options">
+                    <UButton icon="i-lucide-sliders-horizontal" color="neutral" variant="ghost" size="sm" aria-label="Commit options" />
+                  </UTooltip>
+                  <template #content>
+                    <div class="w-72 space-y-3 p-3">
+                      <UFormField label="Commit message" hint="Default: content: update <path>">
+                        <UInput v-model="commitMessage" placeholder="content: update …" class="w-full" autocomplete="off" />
+                      </UFormField>
+                      <USwitch v-model="commitPush" label="Push after committing" />
+                      <UFormField label="Author name" hint="Optional; the repository's Git user when both fields are empty">
+                        <UInput v-model="authorName" class="w-full" autocomplete="off" />
+                      </UFormField>
+                      <UFormField label="Author email" :error="authorIncomplete ? 'Fill in both author fields, or leave both empty.' : undefined">
+                        <UInput v-model="authorEmail" type="email" class="w-full" autocomplete="off" />
+                      </UFormField>
+                    </div>
+                  </template>
+                </UPopover>
               </template>
               <USeparator orientation="vertical" class="mx-1 h-5" />
               <UButton to="/" target="_blank" icon="i-lucide-arrow-up-right" color="neutral" variant="ghost" size="sm" aria-label="View the public site" />
@@ -1033,7 +1140,7 @@ async function logout() {
                     Markdown checks
                   </p>
                   <ul class="space-y-0.5">
-                    <li v-for="problem of problems.slice(0, 5)" :key="`${problem.line}-${problem.kind}`">
+                    <li v-for="(problem, index) of problems.slice(0, 5)" :key="`${problem.line}-${problem.kind}-${index}`">
                       <button
                         type="button"
                         class="text-left text-xs text-muted hover:text-default"

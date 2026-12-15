@@ -56,6 +56,12 @@ export interface MediaOptions {
   destinations?: MediaDestination[]
   /** Largest upload accepted, in bytes. @default 10485760 */
   maxSize?: number
+  /**
+   * Whether SVG files may be uploaded. An SVG is served from the site's own
+   * origin and can carry scripts, so uploads are off unless you opt in.
+   * @default 'block'
+   */
+  svg?: 'block' | 'allow'
 }
 
 /** A local destination with its directory and public URL prefix resolved. */
@@ -88,6 +94,7 @@ export type ResolvedMediaDestination =
 export interface ResolvedMediaOptions {
   destinations: ResolvedMediaDestination[]
   maxSize: number
+  svg: 'block' | 'allow'
 }
 
 /** A destination as the editor lists it. */

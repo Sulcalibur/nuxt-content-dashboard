@@ -138,7 +138,12 @@ Done when:
 
 ### Phase 4: polish
 
-Each item is its own change:
+Each item is its own change. Built on 2026-12-15 and checked in headless
+Chromium: drag, drop and paste; draft recovery; conflict dialog; commit
+options; link and image check; SVG upload policy.
+
+Still to build: collection-aware "New document", schema-driven frontmatter,
+JSON and YAML files, self-contained styles.
 
 - **Drag, drop and paste:** dropping or pasting an image into the editor uploads
   it to the default destination and inserts it.

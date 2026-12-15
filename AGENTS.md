@@ -120,6 +120,11 @@ column). Page collections do have `path`, `title`, etc.
   at build time and `contentDashboard.components` adds manual entries; both go
   into public runtime config. The editor inserts MDC blocks built by
   `utils/mdc.ts` and lists problems found by `findMdcProblems`.
+- Checks: MDC problems are computed in the browser; links and images are
+  checked by `POST /check` (`utils/links.ts`) against the content directory
+  and the local media destinations.
+- Commit options: a save may carry `message`, `push` and `author`; they are
+  validated by `utils/commit-options.ts` and applied in `utils/git.ts`.
 
 ## Conventions
 
@@ -152,8 +157,8 @@ column). Page collections do have `path`, `title`, etc.
   writes to `runtimeConfig`, run `pnpm dev:prepare` or the types stay stale.
   Nuxt widens unions in those types, so the media options are asserted once, in
   `utils/media-options.ts`.
-- SVG uploads are served from the site's own origin and can carry scripts;
-  sanitising them is a planned polish item (see `docs/SPEC.md`).
+- SVG uploads are blocked unless `contentDashboard.media.svg` is `'allow'`:
+  an SVG is served from the site's own origin and can carry scripts.
 - Nuxt Content registers `components/content/` when the server starts: a
   component added to a directory that did not exist yet needs a dev-server
   restart.

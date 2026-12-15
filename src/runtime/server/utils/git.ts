@@ -20,6 +20,8 @@ export interface ContentGitOptions {
   contentDir: string
   gitPush: boolean
   deployHookUrl?: string
+  /** Author of the commit, instead of the repository's configured user. */
+  author?: { name: string; email: string }
 }
 
 interface GitOutput {
@@ -103,6 +105,7 @@ interface CommitOptions {
   message: string
   gitPush: boolean
   deployHookUrl?: string
+  author?: { name: string; email: string }
 }
 
 /**
@@ -155,7 +158,11 @@ async function commitContentPaths(
     return result
   }
 
-  const commit = await git(gitRoot, ['commit', '-m', options.message])
+  // `-c` applies to this one commit only; the repository config is untouched.
+  const author = options.author
+    ? ['-c', `user.name=${options.author.name}`, '-c', `user.email=${options.author.email}`]
+    : []
+  const commit = await git(gitRoot, [...author, 'commit', '-m', options.message])
   if (!commit.ok) {
     result.warnings.push(`Git commit failed: ${commit.stderr || commit.stdout}`)
     return result
@@ -214,6 +221,7 @@ export function commitContentChange(
     message: options.message,
     gitPush: options.gitPush,
     deployHookUrl: options.deployHookUrl,
+    author: options.author,
   })
 }
 

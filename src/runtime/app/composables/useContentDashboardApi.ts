@@ -34,6 +34,20 @@ export interface ContentSearchMatch {
   text: string
 }
 
+/** Per-save commit settings. */
+export interface ContentCommitOptions {
+  message?: string
+  push?: boolean
+  author?: { name: string; email: string }
+}
+
+export interface ContentLinkProblem {
+  line: number
+  kind: 'link' | 'image'
+  target: string
+  message: string
+}
+
 export interface ContentMediaDestination {
   id: string
   label: string
@@ -90,15 +104,24 @@ export function useContentDashboardApi() {
       $fetch<ContentDashboardDocument>(
         `${API_BASE}/documents/${encodeDocumentPath(path)}`,
       ),
-    saveDocument: (path: string, content: string, version?: string) =>
+    saveDocument: (
+      path: string,
+      content: string,
+      version?: string,
+      commit?: ContentCommitOptions,
+    ) =>
       $fetch<ContentDashboardSaveResult>(
         `${API_BASE}/documents/${encodeDocumentPath(path)}`,
-        { method: 'PUT', body: { content, version } },
+        { method: 'PUT', body: { content, version, ...commit } },
       ),
-    createDocument: (path: string, content: string) =>
+    createDocument: (
+      path: string,
+      content: string,
+      commit?: ContentCommitOptions,
+    ) =>
       $fetch<ContentDashboardSaveResult>(`${API_BASE}/documents`, {
         method: 'POST',
-        body: { path, content },
+        body: { path, content, ...commit },
       }),
     renameDocument: (path: string, to: string) =>
       $fetch<ContentDashboardSaveResult>(
@@ -126,6 +149,12 @@ export function useContentDashboardApi() {
         `${API_BASE}/search`,
         { query: { q: query } },
       ),
+    /** Internal links and images of unsaved Markdown that do not resolve. */
+    checkReferences: (path: string, content: string) =>
+      $fetch<{ problems: ContentLinkProblem[] }>(`${API_BASE}/check`, {
+        method: 'POST',
+        body: { path, content },
+      }),
     listMedia: (destination?: string) =>
       $fetch<ContentMediaListing>(`${API_BASE}/media`, {
         query: destination ? { destination } : undefined,
