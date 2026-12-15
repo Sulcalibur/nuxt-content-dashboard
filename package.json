@@ -17,10 +17,10 @@
     "dist"
   ],
   "scripts": {
-    "dev": "nuxi dev playground",
-    "dev:build": "nuxi build playground",
+    "dev": "nuxt-module-build prepare && nuxi dev playground",
+    "dev:build": "nuxt-module-build prepare && nuxi build playground",
     "dev:prepare": "nuxt-module-build prepare",
-    "generate": "nuxi generate playground",
+    "generate": "nuxt-module-build prepare && nuxi generate playground",
     "build": "nuxt-module-build build",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

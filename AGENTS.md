@@ -38,10 +38,10 @@ are the way they are.
 | Command | What it does |
 |---|---|
 | `pnpm install` | Install deps (the package has no lifecycle scripts) |
-| `pnpm dev` | Dev server for the playground on http://localhost:3000 |
-| `pnpm dev:build` | SSR build of the playground |
+| `pnpm dev` | Prepare the module's types, then the playground dev server on http://localhost:3000 |
+| `pnpm dev:build` | Prepare the module's types, then an SSR build of the playground |
 | `pnpm dev:prepare` | Write the module's `.nuxt` types (`nuxt-module-build prepare`) |
-| `pnpm generate` | Static generation of the playground (verified passing) |
+| `pnpm generate` | Prepare the module's types, then static generation of the playground (verified passing) |
 | `pnpm build` | Build the module into `dist/` |
 | `pnpm lint` / `pnpm lint:fix` | ESLint / ESLint with fixes |
 | `pnpm typecheck` | `nuxt-module-build prepare`, then `vue-tsc --noEmit` |
@@ -133,10 +133,12 @@ column). Page collections do have `path`, `title`, etc.
 - Media never goes to `content/`: Nuxt Content does not serve that directory, so
   a file there 404s on the site. The default destination is `public/uploads`.
 - The root `tsconfig.json` extends `.nuxt/tsconfig.json`, which
-  `nuxt-module-build prepare` generates. After changing what the module writes
-  to `runtimeConfig`, run `pnpm dev:prepare` (or `pnpm typecheck`, which runs
-  it) or the types stay stale. Nuxt widens unions in those types, so the media
-  options are asserted once, in `utils/media-options.ts`.
+  `nuxt-module-build prepare` generates. The playground commands and
+  `pnpm typecheck` run it first, because without it Vite cannot transform the
+  module's own `src/` files on a fresh checkout. After changing what the module
+  writes to `runtimeConfig`, run `pnpm dev:prepare` or the types stay stale.
+  Nuxt widens unions in those types, so the media options are asserted once, in
+  `utils/media-options.ts`.
 - SVG uploads are served from the site's own origin and can carry scripts;
   sanitising them is a planned polish item (see `docs/SPEC.md`).
 - No Git remote is configured in this checkout yet, so saves commit locally

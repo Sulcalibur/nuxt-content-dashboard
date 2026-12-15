@@ -82,6 +82,9 @@ Each phase ships on its own: spec, tests, README, decision log entry.
 Uploads go to a destination the site owner configures; the editor picks one in
 the media library and inserts the resulting public URL into the Markdown.
 
+Status: built on 2026-12-15 and verified against a local folder and a fake S3
+endpoint. A real Cloudflare R2 bucket has not been tried yet.
+
 Done when:
 
 - With no `media` option, an upload lands in `public/uploads/<folder>/<name>`,

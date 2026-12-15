@@ -272,12 +272,16 @@ The `playground/` app runs the module against real content:
 pnpm install
 pnpm dev          # playground dev server, http://localhost:3000
 pnpm dev:build    # production build of the playground
-pnpm dev:prepare  # write the module's .nuxt types (pnpm typecheck does this too)
+pnpm dev:prepare  # write the module's .nuxt types on their own
 pnpm build        # build the module into dist/
 pnpm lint         # ESLint
 pnpm typecheck    # vue-tsc
 pnpm test         # Vitest
 ```
+
+`pnpm dev`, `pnpm dev:build`, `pnpm generate` and `pnpm typecheck` write the
+module's `.nuxt` types first (`nuxt-module-build prepare`): the root
+`tsconfig.json` extends them, and a fresh checkout has none.
 
 Set `NUXT_CONTENT_DASHBOARD_PASSWORD` before `pnpm dev` to sign in at
 `http://localhost:3000/admin`.
