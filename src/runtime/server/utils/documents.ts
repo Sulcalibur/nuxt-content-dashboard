@@ -1,0 +1,104 @@
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { dirname, extname, relative, resolve, sep } from 'node:path'
+import { createError, getRouterParam } from 'h3'
+import type { H3Event } from 'h3'
+import { contentFiles } from './fs'
+import { ALLOWED_EXTENSIONS, assertSafeDocumentPath } from './path-safety'
+
+/** Converts an absolute path into a forward-slash path relative to `root`. */
+export function toContentPath(root: string, filePath: string): string {
+  return relative(root, filePath).split(sep).join('/')
+}
+
+/** Lists every editable document under `contentDir` as a relative path. */
+export async function listContentDocuments(contentDir: string): Promise<string[]> {
+  const root = resolve(contentDir)
+  const documents = (await contentFiles(contentDir))
+    .filter((file) => ALLOWED_EXTENSIONS.has(extname(file).toLowerCase()))
+    .map((file) => toContentPath(root, file))
+  return documents.sort((a, b) => a.localeCompare(b))
+}
+
+export interface ContentSearchMatch {
+  path: string
+  /** 1-based line number of the match. */
+  line: number
+  /** The matched line, trimmed and clipped. */
+  text: string
+}
+
+/**
+ * Case-insensitive full-text search across the editable documents. Reads the
+ * files directly (not the Nuxt Content database) so it also works for drafts
+ * and files the site does not index.
+ */
+export async function searchContentDocuments(
+  contentDir: string,
+  query: string,
+  limit = 50,
+): Promise<ContentSearchMatch[]> {
+  const root = resolve(contentDir)
+  const needle = query.toLowerCase()
+  const matches: ContentSearchMatch[] = []
+
+  for (const file of await contentFiles(contentDir)) {
+    if (matches.length >= limit) break
+    if (!ALLOWED_EXTENSIONS.has(extname(file).toLowerCase())) continue
+    const source = await readFile(file, 'utf8').catch(() => '')
+    if (!source.toLowerCase().includes(needle)) continue
+    const lines = source.split(/\r?\n/)
+    for (let index = 0; index < lines.length && matches.length < limit; index++) {
+      const text = lines[index] ?? ''
+      if (text.toLowerCase().includes(needle)) {
+        matches.push({
+          path: toContentPath(root, file),
+          line: index + 1,
+          text: text.trim().slice(0, 200),
+        })
+      }
+    }
+  }
+
+  return matches
+}
+
+export async function contentDocumentExists(filePath: string): Promise<boolean> {
+  try {
+    return (await stat(filePath)).isFile()
+  } catch {
+    return false
+  }
+}
+
+export function readContentDocument(filePath: string): Promise<string> {
+  return readFile(filePath, 'utf8')
+}
+
+export async function writeContentDocument(
+  filePath: string,
+  content: string,
+): Promise<void> {
+  await mkdir(dirname(filePath), { recursive: true })
+  await writeFile(filePath, content, 'utf8')
+}
+
+/**
+ * The catch-all routes are registered as `**:path`, so Nitro exposes the
+ * matched segments as the `path` router param.
+ */
+export function documentPathParam(event: H3Event): string {
+  return getRouterParam(event, 'path') ?? ''
+}
+
+/** Turns an unsafe path into a 403 instead of an internal error. */
+export function safeDocumentPath(contentDir: string, path: string): string {
+  try {
+    return assertSafeDocumentPath(contentDir, path)
+  } catch (error) {
+    throw createError({
+      statusCode: 403,
+      statusMessage: 'Forbidden',
+      message: (error as Error).message,
+    })
+  }
+}
