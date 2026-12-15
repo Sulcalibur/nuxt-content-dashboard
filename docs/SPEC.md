@@ -140,10 +140,10 @@ Done when:
 
 Each item is its own change. Built on 2026-12-15 and checked in headless
 Chromium: drag, drop and paste; draft recovery; conflict dialog; commit
-options; link and image check; SVG upload policy.
+options; link and image check; SVG upload policy; self-contained styles.
 
 Still to build: collection-aware "New document", schema-driven frontmatter,
-JSON and YAML files, self-contained styles.
+JSON and YAML files.
 
 - **Drag, drop and paste:** dropping or pasting an image into the editor uploads
   it to the default destination and inserts it.
@@ -160,8 +160,8 @@ JSON and YAML files, self-contained styles.
   saving.
 - **Commit options:** a custom message, commit-only or commit-and-push, and an
   author name.
-- **Self-contained styles:** the dashboard ships its own CSS, so consumers do
-  not add a Tailwind `@source` line.
+- **Self-contained styles:** the module adds its own components to Tailwind's
+  sources, so consumers do not add a Tailwind `@source` line.
 - **SVG uploads:** sanitised, or restricted by an upload policy.
 
 ## Architecture

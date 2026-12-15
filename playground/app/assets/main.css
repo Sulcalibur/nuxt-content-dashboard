@@ -1,11 +1,8 @@
 @import 'tailwindcss';
 @import '@nuxt/ui';
 
-/* Tailwind only scans this app by default. The dashboard's components live in
-   the module's runtime directory, so their classes must be declared too. */
-@source "../../../src/runtime";
-
-/* Public site styles. Dashboard styles live in the module. */
+/* Public site styles. The dashboard's Tailwind source is declared by the
+   module itself (src/runtime/dashboard.css). */
 
 :root {
   --paper: #f6f5f1;

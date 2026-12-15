@@ -58,17 +58,18 @@ Then open `/admin` and sign in with the configured password.
 NUXT_CONTENT_DASHBOARD_PASSWORD=change-me pnpm dev
 ```
 
-Your app's CSS must load Tailwind and Nuxt UI, and tell Tailwind to scan this
-module's components (they live in `node_modules`, which Tailwind skips by
-default):
+Your app's CSS must load Tailwind and Nuxt UI:
 
 ```css
 /* assets/css/main.css */
 @import 'tailwindcss';
 @import '@nuxt/ui';
-
-@source "../../node_modules/nuxt-content-dashboard/dist/runtime";
 ```
+
+Tailwind only scans the host app by default. The module adds its own
+components to Tailwind's sources itself (a small Vite plugin appends a
+`@source` line to the stylesheet that imports Tailwind), so there is nothing
+to declare.
 
 The module warns (it does not fail) when `@nuxt/ui` is not registered, when no
 password is configured, and the admin UI then has no styling or behaviour.

@@ -25,6 +25,7 @@ import {
   discoverContentComponents,
   mergePaletteComponents,
 } from './palette-discovery'
+import { tailwindSourcePlugin } from './tailwind-source'
 import type { PaletteComponentOption } from './runtime/app/utils/palette'
 
 export type {
@@ -373,6 +374,14 @@ export default defineNuxtModule<ModuleOptions>({
       pathPrefix: false,
     })
     addImportsDir(runtimeResolve('./runtime/app/composables'))
+
+    // The dashboard's Tailwind source, added to the host's Tailwind
+    // stylesheet, so a host does not have to declare it.
+    nuxt.hook('vite:extendConfig', (config) => {
+      // First, not last: Tailwind's own Vite plugin is a `pre` plugin too, and
+      // in dev it reads the stylesheet before later plugins transform it.
+      config.plugins?.unshift(tailwindSourcePlugin(runtimeResolve('./runtime/app')))
+    })
 
     const addApiHandler = (
       route: string,

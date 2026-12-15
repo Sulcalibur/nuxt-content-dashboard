@@ -162,6 +162,14 @@ column). Page collections do have `path`, `title`, etc.
 - Nuxt Content registers `components/content/` when the server starts: a
   component added to a directory that did not exist yet needs a dev-server
   restart.
+- The playground dev server does not restart when `src/module.ts` changes (the
+  file is outside the playground): restart `pnpm dev` after changing module
+  options, routes or Vite plugins. Runtime components and server utils
+  hot-reload.
+- The module's Tailwind source is added by a Vite plugin
+  (`src/tailwind-source.ts`) that must stay first in `config.plugins`:
+  Tailwind's own Vite plugin is a `pre` plugin and reads the stylesheet before
+  later plugins in dev.
 - A content component whose name matches another global component (Nuxt UI's
   `Card`, for example) may resolve to the other one.
 - No Git remote is configured in this checkout yet, so saves commit locally

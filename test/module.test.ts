@@ -42,9 +42,10 @@ const getMeta = module.getMeta as NonNullable<typeof module.getMeta>
 const getOptions = module.getOptions as NonNullable<typeof module.getOptions>
 
 // A minimal stand-in for the Nuxt instance: the module only reads/writes
-// `nuxt.options`, so a full Nuxt context is not needed.
+// `nuxt.options` and registers hooks, so a full Nuxt context is not needed.
 function createNuxt() {
   return {
+    hook: vi.fn(),
     options: {
       rootDir: '/virtual/app',
       runtimeConfig: { public: {} },
@@ -188,6 +189,25 @@ describe('nuxt-content-dashboard module', () => {
     expect(addImportsDir).toHaveBeenCalledWith(
       expect.stringMatching(/composables$/),
     )
+  })
+
+  it('adds its Tailwind source plugin to the Vite config', async () => {
+    const nuxt = createNuxt()
+
+    await runModule({}, nuxt)
+
+    const [name, callback] = vi.mocked(nuxt.hook).mock.calls.find(
+      ([hook]) => hook === 'vite:extendConfig',
+    ) ?? [undefined, undefined]
+    expect(name).toBe('vite:extendConfig')
+
+    const config = { plugins: [{ name: 'host-plugin' }] }
+    ;(callback as unknown as (value: typeof config) => void)(config)
+    // First, so it runs before Tailwind's own `pre` plugin.
+    expect(config.plugins.map((plugin) => plugin.name)).toEqual([
+      'nuxt-content-dashboard:tailwind-source',
+      'host-plugin',
+    ])
   })
 
   it('registers the MDC preview by name when the host has @nuxt/content', async () => {
