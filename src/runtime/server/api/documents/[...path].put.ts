@@ -1,14 +1,16 @@
-import { defineEventHandler, readValidatedBody } from 'h3'
+import { createError, defineEventHandler, readValidatedBody } from 'h3'
 import { useRuntimeConfig } from '#imports'
 import { dashboardRequireSession } from '../../utils/auth'
 import {
   contentDocumentExists,
   documentPathParam,
+  readContentDocument,
   safeDocumentPath,
   toContentPath,
   writeContentDocument,
 } from '../../utils/documents'
 import { commitContentChange } from '../../utils/git'
+import { contentVersion } from '../../utils/version'
 
 export default defineEventHandler(async (event) => {
   dashboardRequireSession(event)
@@ -17,7 +19,7 @@ export default defineEventHandler(async (event) => {
   const filePath = safeDocumentPath(contentDir, documentPathParam(event))
   const existed = await contentDocumentExists(filePath)
 
-  const { content } = await readValidatedBody(event, (value) => {
+  const { content, version } = await readValidatedBody(event, (value) => {
     if (
       !value ||
       typeof value !== 'object' ||
@@ -25,8 +27,26 @@ export default defineEventHandler(async (event) => {
     ) {
       throw new TypeError('A content string is required.')
     }
-    return { content: (value as { content: string }).content }
+    const body = value as { content: string; version?: unknown }
+    return {
+      content: body.content,
+      version: typeof body.version === 'string' ? body.version : undefined,
+    }
   })
+
+  // Optimistic concurrency: never overwrite a file that changed on disk since
+  // the editor loaded it.
+  if (version !== undefined && existed) {
+    const current = contentVersion(await readContentDocument(filePath))
+    if (current !== version) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Conflict',
+        message:
+          'The document changed on disk since it was loaded. Reload it and merge your changes.',
+      })
+    }
+  }
 
   // Write first: a Git failure must never lose the edit.
   await writeContentDocument(filePath, content)
@@ -40,5 +60,5 @@ export default defineEventHandler(async (event) => {
     deployHookUrl,
   })
 
-  return { saved: true, ...gitResult }
+  return { saved: true, version: contentVersion(content), ...gitResult }
 })

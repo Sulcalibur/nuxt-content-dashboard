@@ -4,8 +4,23 @@ import {
   dashboardPasswordMatches,
   dashboardSetSessionCookie,
 } from '../utils/auth'
+import { assertSameOrigin, rateLimit, requestKey } from '../utils/request'
+
+/** Five wrong tries per minute per address, then a cool-off. */
+const LOGIN_LIMIT = 5
+const LOGIN_WINDOW_MS = 60_000
 
 export default defineEventHandler(async (event) => {
+  assertSameOrigin(event)
+
+  if (!rateLimit(`login:${requestKey(event)}`, LOGIN_LIMIT, LOGIN_WINDOW_MS)) {
+    throw createError({
+      statusCode: 429,
+      statusMessage: 'Too Many Requests',
+      message: 'Too many sign-in attempts. Wait a minute and try again.',
+    })
+  }
+
   const body = await readValidatedBody(event, (value) => {
     if (
       !value ||

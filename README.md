@@ -8,10 +8,16 @@ The module adds the dashboard pages, a Nuxt UI layout and an HTTP API:
 
 - list, view, create, rename, edit and delete documents under one content
   directory;
+- a frontmatter form editor (typed fields, draft/published toggle), a styled
+  draft preview and the live page, a changes diff and the Git history with
+  revision restore;
+- media library (list, upload, insert, delete) and full-text search;
 - every save is written to disk first, then committed with Git (and pushed, and
-  optionally deployed) - a Git failure never loses the edit;
+  optionally deployed) - a Git failure never loses the edit, and a stale editor
+  never overwrites a newer file;
 - one shared password protects the dashboard with a signed, httpOnly session
-  cookie. There are no user accounts.
+  cookie, rate-limited sign-in and same-origin writes. There are no user
+  accounts.
 
 > Status: `0.0.1`. The dashboard UI is built with
 > [Nuxt UI v4](https://ui.nuxt.com), which the host app must install.
@@ -43,6 +49,18 @@ Then open `/admin` and sign in with the configured password.
 
 ```bash
 NUXT_CONTENT_DASHBOARD_PASSWORD=change-me pnpm dev
+```
+
+Your app's CSS must load Tailwind and Nuxt UI, and tell Tailwind to scan this
+module's components (they live in `node_modules`, which Tailwind skips by
+default):
+
+```css
+/* assets/css/main.css */
+@import 'tailwindcss';
+@import '@nuxt/ui';
+
+@source "../../node_modules/nuxt-content-dashboard/dist/runtime";
 ```
 
 The module warns (it does not fail) when `@nuxt/ui` is not registered, when no
@@ -136,24 +154,31 @@ required except where noted.
 
 | Method | Route | Purpose |
 |---|---|---|
-| POST | `/login` | `{ password }` → session cookie (no auth) |
+| POST | `/login` | `{ password }` → session cookie (no auth, rate limited) |
 | POST | `/logout` | Clear the session |
 | GET | `/session` | `{ authenticated }` (no auth: answers `false`) |
 | GET | `/documents` | List relative document paths |
-| GET | `/documents/<path>` | `{ path, content }` |
-| PUT | `/documents/<path>` | Save `{ content }` (creates the file when missing) |
+| GET | `/documents/<path>` | `{ path, content, version }` |
+| PUT | `/documents/<path>` | Save `{ content, version? }`; 409 when `version` is stale |
 | POST | `/documents` | Create `{ path, content }` |
 | DELETE | `/documents/<path>` | Delete |
 | POST | `/documents/<path>/rename` | Rename `{ to }` |
+| GET | `/documents/<path>/history` | Git history of the file |
+| GET | `/documents/<path>/revision?commit=` | The file at one commit |
+| GET | `/search?q=` | Full-text matches across documents |
+| GET | `/media` | Media files in the content directory |
+| POST | `/media` | Upload one file (multipart `file`, optional `directory`) |
+| DELETE | `/media?path=` | Delete one media file |
+| GET | `/schema?path=` | Collection and indexed fields (only with `@nuxt/content`) |
 
 ## Repository layout
 
 ```
 src/module.ts                  module definition and options
-src/runtime/app/               dashboard pages, layout, components, composable
+src/runtime/app/               dashboard pages, shell component, components, composable
 src/runtime/server/            API handlers and (auth, paths, Git, documents) utils
 playground/                    Nuxt app used to develop the module (public site)
-test/                          unit tests (path safety, session signing, module)
+test/                          unit tests (paths, sessions, documents, requests, module)
 docs/                          project brief and agreed spec
 ```
 

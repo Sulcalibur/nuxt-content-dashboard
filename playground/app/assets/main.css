@@ -1,3 +1,10 @@
+@import 'tailwindcss';
+@import '@nuxt/ui';
+
+/* Tailwind only scans this app by default. The dashboard's components live in
+   the module's runtime directory, so their classes must be declared too. */
+@source "../../../src/runtime";
+
 /* Public site styles. Dashboard styles live in the module. */
 
 :root {
@@ -130,6 +137,20 @@ a {
 .side nav {
   display: grid;
   gap: 2px;
+}
+
+.tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.tree--nested {
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+  margin-left: 10px;
 }
 
 .side-link {

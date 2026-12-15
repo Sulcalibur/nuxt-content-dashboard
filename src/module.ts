@@ -2,7 +2,6 @@ import { resolve } from 'node:path'
 import {
   addComponentsDir,
   addImportsDir,
-  addLayout,
   addServerHandler,
   createResolver,
   defineNuxtModule,
@@ -130,7 +129,6 @@ export default defineNuxtModule<ModuleOptions>({
       })
     })
 
-    addLayout(runtimeResolve('./runtime/app/layouts/admin-layout.vue'), 'admin')
     addComponentsDir({
       path: runtimeResolve('./runtime/app/components'),
       pathPrefix: false,
@@ -152,6 +150,10 @@ export default defineNuxtModule<ModuleOptions>({
     addApiHandler('/login', 'post', 'login.post')
     addApiHandler('/logout', 'post', 'logout.post')
     addApiHandler('/session', 'get', 'session.get')
+    addApiHandler('/search', 'get', 'search.get')
+    addApiHandler('/media', 'get', 'media/index.get')
+    addApiHandler('/media', 'post', 'media/index.post')
+    addApiHandler('/media', 'delete', 'media/index.delete')
     addApiHandler('/documents', 'get', 'documents/index.get')
     addApiHandler('/documents', 'post', 'documents/index.post')
     addApiHandler('/documents/**:path', 'get', 'documents/[...path].get')
@@ -161,5 +163,15 @@ export default defineNuxtModule<ModuleOptions>({
     // returns the first wildcard match, so the rename handler is the POST
     // method of the same wildcard route and validates the `/rename` suffix.
     addApiHandler('/documents/**:path', 'post', 'documents/[...path]/rename.post')
+
+    // Collection schema lookup needs @nuxt/content's virtual manifest, so it
+    // is only registered when the host app has Nuxt Content installed.
+    const hasContent = (nuxt.options.modules ?? []).some((entry) => {
+      const name = Array.isArray(entry) ? entry[0] : entry
+      return name === '@nuxt/content' || name === 'content'
+    })
+    if (hasContent || hasNuxtModule('@nuxt/content', nuxt)) {
+      addApiHandler('/schema', 'get', 'schema.get')
+    }
   },
 })

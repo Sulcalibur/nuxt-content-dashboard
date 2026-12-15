@@ -310,3 +310,64 @@ export async function removeContentFile(
   })
   return { removed, ...committed, warnings: [...warnings, ...committed.warnings] }
 }
+
+export interface ContentHistoryEntry {
+  /** Short commit hash. */
+  commit: string
+  author: string
+  /** ISO date of the commit. */
+  date: string
+  message: string
+}
+
+/**
+ * Git history of one content file, newest first, or `null` when the content
+ * directory is not in a repository.
+ */
+export async function contentFileHistory(options: {
+  contentDir: string
+  filePath: string
+  limit?: number
+}): Promise<ContentHistoryEntry[] | null> {
+  const gitRoot = findGitRoot(options.contentDir)
+  if (!gitRoot) return null
+  const limit = Math.min(Math.max(options.limit ?? 30, 1), 100)
+  const log = await git(gitRoot, [
+    'log',
+    `--max-count=${limit}`,
+    '--follow',
+    '--format=%h%x1f%an%x1f%aI%x1f%s',
+    '--',
+    toRepoPath(gitRoot, options.filePath),
+  ])
+  if (!log.ok) return null
+  return log.stdout
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [commit, author, date, message] = line.split('\x1F')
+      return {
+        commit: commit ?? '',
+        author: author ?? '',
+        date: date ?? '',
+        message: message ?? '',
+      }
+    })
+}
+
+/** The file's content at one commit, or `null` when it cannot be read. */
+export async function contentFileRevision(options: {
+  contentDir: string
+  filePath: string
+  commit: string
+}): Promise<string | null> {
+  // The commit comes from the client; it must look like a hash, never a ref.
+  if (!/^[0-9a-f]{4,40}$/i.test(options.commit)) return null
+  const gitRoot = findGitRoot(options.contentDir)
+  if (!gitRoot) return null
+  const show = await git(gitRoot, [
+    'show',
+    `${options.commit}:${toRepoPath(gitRoot, options.filePath)}`,
+  ])
+  return show.ok ? show.stdout : null
+}

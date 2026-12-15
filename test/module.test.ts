@@ -147,13 +147,12 @@ describe('nuxt-content-dashboard module', () => {
     expect(pages.every((page) => page.file.endsWith('.vue'))).toBe(true)
   })
 
-  it('registers the layout, components and composables', async () => {
+  it('registers the components and composables, with no host layout', async () => {
     await runModule({}, createNuxt())
 
-    expect(addLayout).toHaveBeenCalledWith(
-      expect.stringMatching(/admin-layout\.vue$/),
-      'admin',
-    )
+    // The dashboard owns its full surface (AdminShell wraps UApp), so it must
+    // not register a layout that could clash with the host app's own.
+    expect(addLayout).not.toHaveBeenCalled()
     expect(addComponentsDir).toHaveBeenCalledWith(
       expect.objectContaining({
         path: expect.stringMatching(/components$/),
@@ -176,12 +175,17 @@ describe('nuxt-content-dashboard module', () => {
       'post /api/content-dashboard/login',
       'post /api/content-dashboard/logout',
       'get /api/content-dashboard/session',
+      'get /api/content-dashboard/search',
+      'get /api/content-dashboard/media',
+      'post /api/content-dashboard/media',
+      'delete /api/content-dashboard/media',
       'get /api/content-dashboard/documents',
       'post /api/content-dashboard/documents',
       'get /api/content-dashboard/documents/**:path',
       'put /api/content-dashboard/documents/**:path',
       'delete /api/content-dashboard/documents/**:path',
       'post /api/content-dashboard/documents/**:path',
+      'get /api/content-dashboard/schema',
     ])
   })
 })

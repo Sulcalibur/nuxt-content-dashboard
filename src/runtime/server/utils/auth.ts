@@ -1,5 +1,6 @@
 import { createError, deleteCookie, getCookie, setCookie } from 'h3'
 import type { H3Event } from 'h3'
+import { assertSameOrigin } from './request'
 import { useRuntimeConfig } from '#imports'
 import {
   deriveSessionSecret,
@@ -48,6 +49,11 @@ export function dashboardRequireSession(event: H3Event): void {
       statusMessage: 'Unauthorized',
       message: 'Sign in to the content dashboard first.',
     })
+  }
+  // Writes must also come from the dashboard's own origin (defence in depth
+  // on top of the SameSite=Lax session cookie).
+  if (event.method !== 'GET' && event.method !== 'HEAD') {
+    assertSameOrigin(event)
   }
 }
 

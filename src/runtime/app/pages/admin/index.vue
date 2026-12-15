@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onScopeDispose, ref, watch } from 'vue'
+import { marked } from 'marked'
 import {
   clearNuxtData,
   definePageMeta,
@@ -10,14 +11,10 @@ import {
   useRuntimeConfig,
   useSeoMeta,
 } from '#imports'
-import {
-  contentDashboardErrorMessage,
-  useContentDashboardApi,
-} from '../../composables/useContentDashboardApi'
-import type { ContentDashboardSaveResult } from '../../composables/useContentDashboardApi'
+import type { ContentDashboardSaveResult, ContentMediaFile } from '../../composables/useContentDashboardApi'
+import { contentDashboardErrorMessage, formatBytes, useContentDashboardApi } from '../../composables/useContentDashboardApi'
 
-defineOptions({ name: 'ContentDashboardPage' })
-definePageMeta({ layout: 'admin' })
+definePageMeta({ layout: false })
 
 const { adminPath } = useRuntimeConfig().public.contentDashboard
 const api = useContentDashboardApi()
@@ -52,16 +49,28 @@ watch(
   { immediate: true },
 )
 
+const sidebarOpen = ref(false)
 const selectedPath = ref<string | null>(null)
 const content = ref('')
 const originalContent = ref('')
+/** Hash of the on-disk content, sent back on save to detect conflicts. */
+const documentVersion = ref('')
 const loadingDocument = ref(false)
 const saving = ref(false)
 const saveResult = ref<ContentDashboardSaveResult | null>(null)
 const error = ref('')
+const wrap = ref(true)
+const editorTab = ref<'edit' | 'preview' | 'diff' | 'frontmatter' | 'history'>('edit')
+const fmVersion = ref(0)
+const restoredCommit = ref('')
+/** Collection and schema fields, when Nuxt Content can tell us. */
+const schema = ref<{ collection: string | null; fields: Record<string, string> } | null>(null)
 
 const createOpen = ref(false)
+const createTitle = ref('')
 const createPath = ref('')
+const createPathTouched = ref(false)
+const createTemplate = ref<'page' | 'blog' | 'data' | 'blank'>('page')
 const creating = ref(false)
 const renameOpen = ref(false)
 const renameTo = ref('')
@@ -69,22 +78,37 @@ const renaming = ref(false)
 const deleteOpen = ref(false)
 const deleting = ref(false)
 
-const isDirty = computed(
-  () => selectedPath.value !== null && content.value !== originalContent.value,
-)
+const isDirty = computed(() => selectedPath.value !== null && content.value !== originalContent.value)
+const documentCount = computed(() => documents.value?.documents.length ?? 0)
 
 useSeoMeta({ title: 'Content dashboard' })
 useHead({ meta: [{ name: 'robots', content: 'noindex, nofollow' }] })
 
-async function selectDocument(path: string) {
+async function selectDocument(path: string, line?: number) {
+  if (isDirty.value && !window.confirm('Discard your unsaved changes?')) return
+  // On mobile the sidebar is a slideover: close it once a file is picked.
+  sidebarOpen.value = false
   saveResult.value = null
   error.value = ''
+  restoredCommit.value = ''
+  editorTab.value = 'edit'
   loadingDocument.value = true
   try {
     const document = await api.getDocument(path)
     selectedPath.value = document.path
     content.value = document.content
     originalContent.value = document.content
+    documentVersion.value = document.version ?? ''
+    fmVersion.value++
+    try {
+      schema.value = await api.getSchema(document.path)
+    } catch {
+      schema.value = null
+    }
+    if (line) {
+      await nextTick()
+      focusLine(line)
+    }
   } catch (cause) {
     error.value = contentDashboardErrorMessage(cause)
   } finally {
@@ -92,18 +116,89 @@ async function selectDocument(path: string) {
   }
 }
 
+/** Selects a line in the editor and scrolls it into view. */
+function focusLine(line: number) {
+  const textarea = document.getElementById('document-content') as HTMLTextAreaElement | null
+  if (!textarea) return
+  const lines = textarea.value.split('\n')
+  const index = lines.slice(0, Math.max(line - 1, 0)).reduce((total, text) => total + text.length + 1, 0)
+  textarea.focus()
+  textarea.setSelectionRange(index, index + (lines[line - 1]?.length ?? 0))
+  // The editor uses leading-7 (1.75rem = 28px).
+  textarea.scrollTop = Math.max(0, (line - 3) * 28)
+}
+
 async function saveDocument() {
   if (!selectedPath.value || saving.value) return
   saving.value = true
   error.value = ''
   try {
-    saveResult.value = await api.saveDocument(selectedPath.value, content.value)
+    const result = await api.saveDocument(
+      selectedPath.value,
+      content.value,
+      documentVersion.value || undefined,
+    )
+    saveResult.value = result
+    documentVersion.value = result.version ?? documentVersion.value
     originalContent.value = content.value
+    restoredCommit.value = ''
   } catch (cause) {
     saveResult.value = null
     error.value = contentDashboardErrorMessage(cause)
   } finally {
     saving.value = false
+  }
+}
+
+/* ----------------------------- create page ----------------------------- */
+
+const templateOptions = [
+  { label: 'Page', value: 'page' },
+  { label: 'Blog post', value: 'blog' },
+  { label: 'Data file (JSON)', value: 'data' },
+  { label: 'Blank file', value: 'blank' },
+]
+
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+const suggestedPath = computed(() => {
+  const slug = slugify(createTitle.value) || 'untitled'
+  if (createTemplate.value === 'blog') return `blog/${slug}.md`
+  if (createTemplate.value === 'data') return `data/${slug}.json`
+  if (createTemplate.value === 'blank') return `${slug}.md`
+  return `pages/${slug}.md`
+})
+
+watch(suggestedPath, (value) => {
+  if (!createPathTouched.value) createPath.value = value
+})
+
+function openCreate() {
+  createTitle.value = ''
+  createPathTouched.value = false
+  createTemplate.value = 'page'
+  createPath.value = suggestedPath.value
+  createOpen.value = true
+}
+
+function templateContent(): string {
+  const title = createTitle.value.trim() || 'Untitled'
+  const date = new Date().toISOString().slice(0, 10)
+  switch (createTemplate.value) {
+    case 'blog':
+      return `---\ntitle: ${JSON.stringify(title)}\ndescription: ''\ndate: ${date}\ncategories: []\ndraft: true\n---\n\n# ${title}\n\n`
+    case 'page':
+      return `---\ntitle: ${JSON.stringify(title)}\ndescription: ''\n---\n\n# ${title}\n\n`
+    case 'data':
+      return `{\n  "name": ${JSON.stringify(title)}\n}\n`
+    default:
+      return ''
   }
 }
 
@@ -113,9 +208,8 @@ async function createDocument() {
   creating.value = true
   error.value = ''
   try {
-    const result = await api.createDocument(path, '')
+    const result = await api.createDocument(path, templateContent())
     createOpen.value = false
-    createPath.value = ''
     await refreshDocuments()
     await selectDocument(path)
     saveResult.value = result
@@ -125,6 +219,8 @@ async function createDocument() {
     creating.value = false
   }
 }
+
+/* ------------------------------ rename/delete ------------------------------ */
 
 function openRename() {
   if (!selectedPath.value) return
@@ -169,7 +265,182 @@ async function deleteDocument() {
   }
 }
 
+/* -------------------------------- copy path ------------------------------- */
+
+const copied = ref(false)
+let copiedTimer: ReturnType<typeof setTimeout> | undefined
+onScopeDispose(() => clearTimeout(copiedTimer))
+
+async function copyPath() {
+  if (!selectedPath.value) return
+  try {
+    await navigator.clipboard.writeText(selectedPath.value)
+    copied.value = true
+    clearTimeout(copiedTimer)
+    copiedTimer = setTimeout(() => (copied.value = false), 2000)
+  } catch {
+    copied.value = false
+  }
+}
+
+/* --------------------------------- preview -------------------------------- */
+
+const previewMode = ref<'draft' | 'page'>('draft')
+const previewCss = ref('')
+
+/**
+ * Inline the app's stylesheets so the preview iframe renders with the site's
+ * own styling. Cross-origin sheets (browser extensions) cannot be read and are
+ * skipped.
+ */
+function captureSiteStyles() {
+  const chunks: string[] = []
+  for (const sheet of document.styleSheets) {
+    if (sheet.disabled) continue
+    try {
+      chunks.push([...sheet.cssRules].map((rule) => rule.cssText).join('\n'))
+    } catch {
+      // A cross-origin stylesheet: not part of this site.
+    }
+  }
+  previewCss.value = chunks.join('\n')
+}
+
+function openPreview() {
+  if (!previewCss.value) captureSiteStyles()
+  editorTab.value = 'preview'
+}
+
+const previewHtml = computed(() => {
+  const body = marked.parse(content.value, { async: false }) as string
+  const base = `<base href="${location.origin}/">`
+  return `<!doctype html><html><head><meta charset="utf-8">${base}<style>${previewCss.value}
+    body{margin:0;padding:32px 24px;background:var(--paper,#f6f5f1);color:var(--ink,#111110);font-family:var(--font-body,ui-sans-serif,system-ui,sans-serif)}
+    .preview-wrap{max-width:76ch;margin:0 auto}
+  </style></head><body><article class="prose preview-wrap">${body}</article></body></html>`
+})
+
+/** The public route a document is served at: `blog/post.md` → `/blog/post`. */
+const previewPageSrc = computed(() => {
+  if (!selectedPath.value) return ''
+  const route = `/${selectedPath.value.replace(/\.(md|mdx|json|yml|yaml)$/i, '')}`.replace(/\/index$/, '')
+  return route || '/'
+})
+
+
+/* ------------------------------- history ---------------------------------- */
+
+function restoreRevision(revision: string, commit: string) {
+  content.value = revision
+  restoredCommit.value = commit
+  fmVersion.value++
+  editorTab.value = 'edit'
+  saveResult.value = null
+  error.value = ''
+}
+
+/* ------------------------------- publishing ------------------------------- */
+
+/** `true` draft, `false` published, `null` without a frontmatter draft key. */
+const isDraft = computed<boolean | null>(() => {
+  if (!selectedPath.value || !/\.(?:md|mdx)$/i.test(selectedPath.value)) return null
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content.value)
+  if (!match) return null
+  const draft = /^draft:\s*(?:true|false)\s*$/m.exec(match[1] ?? '')
+  return draft ? /true/.test(draft[0]) : false
+})
+
+function toggleDraft() {
+  if (isDraft.value === null) return
+  const next = !isDraft.value
+  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content.value)
+  if (!match) return
+  const yaml = match[1] ?? ''
+  const updated = /^draft:.*$/m.test(yaml)
+    ? yaml.replace(/^draft:.*$/m, `draft: ${next}`)
+    : `${yaml.trimEnd()}\ndraft: ${next}`
+  content.value = `---\n${updated}\n---${content.value.slice(match[0].length)}`
+}
+
+/* ---------------------------- unsaved changes ----------------------------- */
+
+function onBeforeUnload(event: BeforeUnloadEvent) {
+  if (!isDirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
+
+/* -------------------------------- media ----------------------------------- */
+
+const mediaOpen = ref(false)
+const mediaFiles = ref<ContentMediaFile[]>([])
+const mediaPending = ref(false)
+const mediaError = ref('')
+const mediaInput = ref<HTMLInputElement | null>(null)
+
+const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg'])
+
+function isImage(path: string): boolean {
+  const dot = path.lastIndexOf('.')
+  return dot !== -1 && imageExtensions.has(path.slice(dot).toLowerCase())
+}
+
+async function refreshMedia() {
+  mediaPending.value = true
+  mediaError.value = ''
+  try {
+    mediaFiles.value = (await api.listMedia()).media
+  } catch (cause) {
+    mediaError.value = contentDashboardErrorMessage(cause)
+  } finally {
+    mediaPending.value = false
+  }
+}
+
+async function openMedia() {
+  mediaOpen.value = true
+  await refreshMedia()
+}
+
+async function onMediaPicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = [...(input.files ?? [])]
+  input.value = ''
+  for (const file of files) {
+    try {
+      await api.uploadMedia(file)
+    } catch (cause) {
+      mediaError.value = contentDashboardErrorMessage(cause)
+    }
+  }
+  await refreshMedia()
+}
+
+function insertMedia(path: string) {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  content.value = `${content.value.replace(/\s*$/, '')}\n\n![${name}](/${path})\n`
+  mediaOpen.value = false
+  editorTab.value = 'edit'
+}
+
+async function deleteMedia(path: string) {
+  if (!window.confirm(`Delete ${path}? The deletion is committed to Git.`)) return
+  mediaError.value = ''
+  try {
+    await api.deleteMedia(path)
+  } catch (cause) {
+    mediaError.value = contentDashboardErrorMessage(cause)
+  }
+  await refreshMedia()
+}
+
+/* --------------------------------- logout --------------------------------- */
+
 async function logout() {
+  if (isDirty.value && !window.confirm('Discard your unsaved changes and sign out?')) return
   await api.logout()
   clearNuxtData('content-dashboard-session')
   await navigateTo(`${adminPath}/login`)
@@ -177,228 +448,348 @@ async function logout() {
 </script>
 
 <template>
-  <div class="min-h-dvh bg-default text-default">
-    <header class="flex flex-wrap items-center justify-between gap-3 border-b border-default px-4 py-3">
-      <h1 class="text-lg font-semibold">Content dashboard</h1>
-      <UButton
-        v-if="session?.authenticated"
-        color="neutral"
-        variant="ghost"
-        icon="i-lucide-log-out"
-        label="Sign out"
-        @click="logout"
-      />
-    </header>
+  <AdminShell>
+    <UDashboardGroup storage="local">
+      <UDashboardSidebar
+        v-model:open="sidebarOpen"
+        collapsible
+        resizable
+        :default-size="18"
+        :min-size="14"
+        :max-size="26"
+        :ui="{ footer: 'border-t border-default' }"
+      >
+        <template #header="{ collapsed }">
+          <NuxtLink to="/" class="flex items-center gap-2.5 text-highlighted no-underline">
+            <span class="grid size-7 shrink-0 place-items-center rounded-md bg-inverted text-inverted">
+              <UIcon name="i-lucide-pen-line" class="size-4" aria-hidden="true" />
+            </span>
+            <span v-if="!collapsed" class="flex flex-col leading-none">
+              <span class="text-sm font-semibold tracking-tight">Content dashboard</span>
+              <span class="mt-0.5 font-mono text-[10px] tracking-wider text-muted uppercase">content directory</span>
+            </span>
+          </NuxtLink>
+        </template>
 
-    <main id="content-dashboard-main" class="mx-auto w-full max-w-7xl p-4">
-      <div class="grid gap-4 md:grid-cols-[minmax(240px,300px)_1fr]">
-        <AdminDocumentTree
-          :documents="documents?.documents ?? []"
-          :selected="selectedPath"
-          @select="selectDocument"
-        >
-          <template #actions>
-            <UButton
-              size="xs"
-              icon="i-lucide-plus"
-              label="New"
-              @click="createOpen = true"
-            />
-          </template>
-        </AdminDocumentTree>
+        <template #default="{ collapsed }">
+          <AdminDocumentTree
+            :documents="documents?.documents ?? []"
+            :selected="selectedPath"
+            :loading="documentsStatus === 'pending'"
+            :collapsed="collapsed"
+            @select="selectDocument"
+          />
+        </template>
 
-        <section aria-labelledby="editor-heading" class="min-w-0">
-          <h2 id="editor-heading" class="sr-only">Document editor</h2>
+        <template #footer="{ collapsed }">
+          <UButton
+            icon="i-lucide-log-out"
+            :label="collapsed ? undefined : 'Sign out'"
+            color="neutral"
+            variant="ghost"
+            block
+            :square="collapsed"
+            @click="logout"
+          />
+        </template>
+      </UDashboardSidebar>
 
-          <p v-if="documentsStatus === 'pending'" class="text-sm text-muted">
-            Loading documents…
-          </p>
-
-          <UCard v-if="selectedPath">
-            <template #header>
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <p class="font-mono text-xs break-all">{{ selectedPath }}</p>
-                <div class="flex flex-wrap items-center gap-2">
-                  <UBadge v-if="isDirty" color="warning" variant="subtle">
-                    Unsaved changes
-                  </UBadge>
-                  <UButton
-                    icon="i-lucide-save"
-                    label="Save"
-                    :loading="saving"
-                    @click="saveDocument"
-                  />
-                  <UButton
-                    icon="i-lucide-pencil"
-                    label="Rename"
-                    color="neutral"
-                    variant="outline"
-                    @click="openRename"
-                  />
-                  <UButton
-                    icon="i-lucide-trash-2"
-                    label="Delete"
-                    color="error"
-                    variant="outline"
-                    @click="deleteOpen = true"
-                  />
-                </div>
-              </div>
+      <UDashboardPanel id="content-editor" :ui="{ body: 'p-0 sm:p-0 gap-0 overflow-hidden' }">
+        <template #header>
+          <UDashboardNavbar :title="selectedPath ?? 'Content dashboard'" :ui="{ right: 'flex flex-wrap items-center justify-end gap-1' }">
+            <template #leading>
+              <UDashboardSidebarCollapse />
             </template>
+            <template #right>
+              <UButton icon="i-lucide-plus" label="New" color="neutral" variant="outline" size="sm" @click="openCreate" />
+              <template v-if="selectedPath">
+                <UBadge v-if="isDirty" color="warning" variant="subtle" size="sm" icon="i-lucide-circle-dot">
+                  Unsaved
+                </UBadge>
+                <UBadge v-else color="neutral" variant="subtle" size="sm" icon="i-lucide-check">
+                  Saved
+                </UBadge>
+                <UButton
+                  v-if="isDraft !== null"
+                  :icon="isDraft ? 'i-lucide-eye-off' : 'i-lucide-eye'"
+                  :label="isDraft ? 'Draft' : 'Published'"
+                  size="sm"
+                  :color="isDraft ? 'warning' : 'success'"
+                  variant="subtle"
+                  :aria-pressed="isDraft === true"
+                  @click="toggleDraft"
+                />
+                <UTooltip :text="copied ? 'Copied' : 'Copy path'">
+                  <UButton :icon="copied ? 'i-lucide-check' : 'i-lucide-copy'" :color="copied ? 'success' : 'neutral'" variant="ghost" size="sm" aria-label="Copy the document path" @click="copyPath" />
+                </UTooltip>
+                <UTooltip text="Media library">
+                  <UButton icon="i-lucide-image" color="neutral" variant="ghost" size="sm" aria-label="Open the media library" @click="openMedia" />
+                </UTooltip>
+                <UTooltip text="Rename or move">
+                  <UButton icon="i-lucide-pencil" color="neutral" variant="ghost" size="sm" aria-label="Rename or move the document" @click="openRename" />
+                </UTooltip>
+                <UTooltip text="Delete">
+                  <UButton icon="i-lucide-trash-2" color="error" variant="ghost" size="sm" aria-label="Delete the document" @click="deleteOpen = true" />
+                </UTooltip>
+                <UButton
+                  icon="i-lucide-save"
+                  label="Save"
+                  size="sm"
+                  :loading="saving"
+                  :disabled="!isDirty"
+                  @click="saveDocument"
+                />
+              </template>
+              <USeparator orientation="vertical" class="mx-1 h-5" />
+              <UButton to="/" target="_blank" icon="i-lucide-arrow-up-right" color="neutral" variant="ghost" size="sm" aria-label="View the public site" />
+              <UColorModeButton size="sm" />
+            </template>
+          </UDashboardNavbar>
+        </template>
 
-            <div class="space-y-2">
-              <label for="document-content" class="text-sm font-medium">
-                Content
-              </label>
+        <template #body>
+          <!-- No document selected -->
+          <div v-if="!selectedPath" id="content-dashboard-main" class="flex flex-1 flex-col items-center justify-center gap-4 p-10 text-center">
+            <div class="relative grid size-14 place-items-center rounded-full border border-default bg-elevated">
+              <UIcon name="i-lucide-file-pen-line" class="size-6 text-muted" aria-hidden="true" />
+              <span class="absolute -right-1 -bottom-1 grid size-5 place-items-center rounded-full bg-inverted text-inverted">
+                <UIcon name="i-lucide-git-commit-horizontal" class="size-3" aria-hidden="true" />
+              </span>
+            </div>
+            <div>
+              <p class="text-sm font-medium text-highlighted">Nothing open yet</p>
+              <p class="mt-1 max-w-xs text-sm text-muted">
+                Pick a document in the sidebar to start editing, or create a new one.
+              </p>
+            </div>
+            <p class="font-mono text-[11px] tracking-wider text-dimmed uppercase">{{ documentCount }} files indexed</p>
+            <UButton icon="i-lucide-plus" label="New document" variant="outline" color="neutral" size="sm" @click="openCreate" />
+            <AdminSaveStatus v-if="saveResult || error" class="w-full max-w-md text-left" :result="saveResult" :error="error" />
+          </div>
+
+          <!-- Editor for the selected document -->
+          <div v-else id="content-dashboard-main" class="flex min-h-0 flex-1 flex-col">
+            <div class="flex flex-wrap items-center gap-1 border-b border-default px-3 py-1.5">
+              <UButton
+                v-for="tab of ([
+                  { value: 'edit', label: 'Edit', icon: 'i-lucide-pencil' },
+                  { value: 'preview', label: 'Preview', icon: 'i-lucide-eye' },
+                  { value: 'diff', label: 'Changes', icon: 'i-lucide-git-compare' },
+                  { value: 'frontmatter', label: 'Frontmatter', icon: 'i-lucide-list-tree' },
+                  { value: 'history', label: 'History', icon: 'i-lucide-history' },
+                ] as const)"
+                :key="tab.value"
+                :icon="tab.icon"
+                :label="tab.label"
+                size="xs"
+                :color="editorTab === tab.value ? 'primary' : 'neutral'"
+                :variant="editorTab === tab.value ? 'soft' : 'ghost'"
+                :aria-pressed="editorTab === tab.value"
+                @click="tab.value === 'preview' ? openPreview() : (editorTab = tab.value)"
+              />
+            </div>
+
+            <!-- Edit -->
+            <div v-if="editorTab === 'edit'" class="relative flex min-h-0 flex-1 flex-col">
+              <UAlert
+                v-if="restoredCommit"
+                color="warning"
+                variant="soft"
+                icon="i-lucide-history"
+                :title="`Loaded revision ${restoredCommit} from history`"
+                description="Review it, then save to restore that version."
+                class="mx-4 mt-3"
+              />
+              <label for="document-content" class="sr-only">Content of {{ selectedPath }}</label>
               <UTextarea
                 id="document-content"
                 v-model="content"
-                class="font-mono"
-                :rows="24"
+                :rows="20"
                 :disabled="loadingDocument"
+                class="h-full w-full flex-1"
+                :ui="{ base: `h-full min-h-64 resize-none rounded-none border-0 px-5 py-4 font-mono text-[13px] leading-7 focus-visible:ring-0 ${wrap ? '' : 'whitespace-pre overflow-x-auto'}` }"
                 aria-describedby="save-status"
+                spellcheck="false"
                 @keydown.ctrl.s.prevent="saveDocument"
                 @keydown.meta.s.prevent="saveDocument"
               />
-              <p class="text-xs text-muted">
-                Ctrl/⌘ + S saves. The file is written first, then committed to
-                Git.
-              </p>
-              <AdminSaveStatus
-                id="save-status"
-                :result="saveResult"
-                :error="error"
+              <div v-if="loadingDocument" class="absolute inset-0 grid place-items-center bg-default/60">
+                <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin text-muted" aria-hidden="true" />
+              </div>
+              <footer class="flex flex-wrap items-center justify-between gap-3 border-t border-default px-4 py-2.5">
+                <AdminSaveStatus id="save-status" :result="saveResult" :error="error" />
+                <div v-if="!saveResult && !error" class="flex items-center gap-4 font-mono text-[11px] text-dimmed">
+                  <span class="flex items-center gap-1.5">
+                    <UKbd value="meta" size="sm" /><UKbd value="S" size="sm" />
+                    <span class="ml-1">save</span>
+                  </span>
+                  <span>{{ content.length.toLocaleString() }} chars</span>
+                  <span>{{ content.split('\n').length }} lines</span>
+                </div>
+                <UTooltip :text="wrap ? 'Disable line wrapping' : 'Wrap long lines'">
+                  <UButton
+                    :icon="wrap ? 'i-lucide-wrap-text' : 'i-lucide-arrow-right'"
+                    color="neutral"
+                    variant="ghost"
+                    size="xs"
+                    :aria-pressed="wrap"
+                    aria-label="Toggle line wrapping"
+                    @click="wrap = !wrap"
+                  />
+                </UTooltip>
+              </footer>
+            </div>
+
+            <!-- Preview: the draft rendered with the site's styles, or the live page -->
+            <div v-else-if="editorTab === 'preview'" class="flex min-h-0 flex-1 flex-col">
+              <div class="flex flex-wrap items-center gap-2 border-b border-default px-3 py-1.5">
+                <UButton
+                  label="Styled draft"
+                  icon="i-lucide-brush"
+                  size="xs"
+                  :color="previewMode === 'draft' ? 'primary' : 'neutral'"
+                  :variant="previewMode === 'draft' ? 'soft' : 'ghost'"
+                  @click="previewMode = 'draft'"
+                />
+                <UButton
+                  label="Live page"
+                  icon="i-lucide-external-link"
+                  size="xs"
+                  :color="previewMode === 'page' ? 'primary' : 'neutral'"
+                  :variant="previewMode === 'page' ? 'soft' : 'ghost'"
+                  @click="previewMode = 'page'"
+                />
+                <span class="ml-auto flex items-center gap-2 font-mono text-[11px] text-dimmed">
+                  {{ previewMode === 'page' ? previewPageSrc : 'unsaved content' }}
+                  <UButton :to="previewPageSrc" target="_blank" icon="i-lucide-arrow-up-right" color="neutral" variant="ghost" size="xs" aria-label="Open the page in a new tab" />
+                </span>
+              </div>
+              <div class="min-h-0 flex-1 bg-white">
+                <iframe
+                  v-if="previewMode === 'draft'"
+                  sandbox=""
+                  class="h-full w-full border-0"
+                  title="Styled draft preview"
+                  :srcdoc="previewHtml"
+                />
+                <iframe
+                  v-else
+                  class="h-full w-full border-0"
+                  title="Live page preview"
+                  :src="previewPageSrc"
+                />
+              </div>
+            </div>
+
+            <!-- Changes against the saved version -->
+            <div v-else-if="editorTab === 'diff'" class="flex min-h-0 flex-1 flex-col">
+              <AdminDiffView :original="originalContent" :current="content" />
+            </div>
+
+            <!-- Frontmatter -->
+            <div v-else-if="editorTab === 'frontmatter'" class="min-h-0 flex-1 overflow-auto">
+              <AdminFrontmatterEditor
+                :key="`${selectedPath}-${fmVersion}`"
+                :content="content"
+                :path="selectedPath"
+                :collection="schema?.collection ?? null"
+                :schema="schema?.fields ?? {}"
+                @update:content="(value: string) => (content = value)"
               />
             </div>
-          </UCard>
 
-          <UCard v-else>
-            <p class="text-sm text-muted">
-              Select a document on the left, or create a new one.
-            </p>
-            <AdminSaveStatus
-              v-if="saveResult || error"
-              id="save-status"
-              class="mt-2"
-              :result="saveResult"
-              :error="error"
-            />
-          </UCard>
-        </section>
-      </div>
-    </main>
+            <!-- History -->
+            <div v-else class="min-h-0 flex-1 overflow-auto">
+              <AdminHistoryPanel :path="selectedPath" @restore="restoreRevision" />
+            </div>
+          </div>
+        </template>
+      </UDashboardPanel>
+    </UDashboardGroup>
 
-    <UModal
-      v-model:open="createOpen"
-      title="New document"
-      description="Create a file in the content directory."
-    >
+    <!-- Create -->
+    <UModal v-model:open="createOpen" title="New page" description="Create a file in the content directory.">
       <template #body>
-        <form
-          id="create-document-form"
-          class="space-y-2"
-          @submit.prevent="createDocument"
-        >
-          <label for="create-document-path" class="text-sm font-medium">
-            File path
-          </label>
-          <UInput
-            id="create-document-path"
-            v-model="createPath"
-            placeholder="blog/new-post.md"
-            autocomplete="off"
-          />
-          <p class="text-xs text-muted">
-            Relative to the content directory. Allowed: .md, .mdx, .json, .yml,
-            .yaml.
-          </p>
+        <form id="create-document-form" class="space-y-3" @submit.prevent="createDocument">
+          <UFormField label="Title" name="title">
+            <UInput v-model="createTitle" placeholder="My new page" autocomplete="off" class="w-full" autofocus />
+          </UFormField>
+          <UFormField label="Template" name="template">
+            <USelect v-model="createTemplate" :items="templateOptions" class="w-full" />
+          </UFormField>
+          <UFormField label="File path" name="path" hint=".md .mdx .json .yml .yaml" required>
+            <UInput v-model="createPath" placeholder="pages/my-new-page.md" autocomplete="off" class="w-full" @input="createPathTouched = true" />
+          </UFormField>
+          <p class="text-xs text-muted">Templates add starter frontmatter; a blog post starts as a draft.</p>
         </form>
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <UButton
-            label="Cancel"
-            color="neutral"
-            variant="ghost"
-            @click="createOpen = false"
-          />
-          <UButton
-            label="Create"
-            type="submit"
-            form="create-document-form"
-            :loading="creating"
-            :disabled="!createPath.trim()"
-          />
+          <UButton label="Cancel" color="neutral" variant="ghost" @click="createOpen = false" />
+          <UButton label="Create" type="submit" form="create-document-form" :loading="creating" :disabled="!createPath.trim()" />
         </div>
       </template>
     </UModal>
 
-    <UModal
-      v-model:open="renameOpen"
-      title="Rename document"
-      :description="selectedPath ?? undefined"
-    >
+    <!-- Media library -->
+    <UModal v-model:open="mediaOpen" title="Media library" description="Images and files in the content directory.">
       <template #body>
-        <form
-          id="rename-document-form"
-          class="space-y-2"
-          @submit.prevent="renameDocument"
-        >
-          <label for="rename-document-path" class="text-sm font-medium">
-            New path
-          </label>
-          <UInput
-            id="rename-document-path"
-            v-model="renameTo"
-            autocomplete="off"
-          />
+        <UAlert v-if="mediaError" color="error" variant="soft" icon="i-lucide-triangle-alert" :title="mediaError" class="mb-3" />
+        <div class="mb-3 flex items-center gap-2">
+          <input ref="mediaInput" type="file" multiple class="hidden" @change="onMediaPicked">
+          <UButton icon="i-lucide-upload" label="Upload files" size="sm" :loading="mediaPending" @click="mediaInput?.click()" />
+          <p class="text-xs text-muted">Images, PDF and media, up to 10 MB each.</p>
+        </div>
+        <p v-if="mediaPending" class="text-sm text-muted">Loading media…</p>
+        <p v-else-if="!mediaFiles.length" class="text-sm text-muted">No media files yet.</p>
+        <ul v-else class="max-h-[50dvh] space-y-1 overflow-auto">
+          <li v-for="file in mediaFiles" :key="file.path" class="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-elevated">
+            <img v-if="isImage(file.path)" :src="`/${file.path}`" alt="" class="size-9 shrink-0 rounded border border-default object-cover">
+            <UIcon v-else name="i-lucide-file" class="size-5 shrink-0 text-muted" aria-hidden="true" />
+            <div class="min-w-0 flex-1">
+              <p class="truncate font-mono text-xs">{{ file.path }}</p>
+              <p class="text-[10px] text-dimmed">{{ formatBytes(file.size) }}</p>
+            </div>
+            <UButton icon="i-lucide-corner-down-left" label="Insert" size="xs" color="neutral" variant="ghost" :disabled="!selectedPath" @click="insertMedia(file.path)" />
+            <UButton icon="i-lucide-trash-2" size="xs" color="error" variant="ghost" :aria-label="`Delete ${file.path}`" @click="deleteMedia(file.path)" />
+          </li>
+        </ul>
+      </template>
+    </UModal>
+
+    <!-- Rename -->
+    <UModal v-model:open="renameOpen" title="Rename document" :description="selectedPath ?? undefined">
+      <template #body>
+        <form id="rename-document-form" class="space-y-2" @submit.prevent="renameDocument">
+          <UFormField label="New path" name="to" required>
+            <UInput v-model="renameTo" autocomplete="off" class="w-full" />
+          </UFormField>
         </form>
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <UButton
-            label="Cancel"
-            color="neutral"
-            variant="ghost"
-            @click="renameOpen = false"
-          />
-          <UButton
-            label="Rename"
-            type="submit"
-            form="rename-document-form"
-            :loading="renaming"
-            :disabled="!renameTo.trim()"
-          />
+          <UButton label="Cancel" color="neutral" variant="ghost" @click="renameOpen = false" />
+          <UButton label="Rename" type="submit" form="rename-document-form" :loading="renaming" :disabled="!renameTo.trim()" />
         </div>
       </template>
     </UModal>
 
+    <!-- Delete -->
     <UModal v-model:open="deleteOpen" title="Delete document">
       <template #body>
-        <p>
-          Delete <code class="font-mono">{{ selectedPath }}</code>?
+        <p class="text-sm text-default">
+          Delete <code class="rounded bg-elevated px-1 py-0.5 font-mono">{{ selectedPath }}</code>?
         </p>
         <p class="mt-2 text-sm text-muted">
-          The file is removed and the deletion is committed to Git. It cannot be
-          undone from the dashboard.
+          The file is removed and the deletion is committed to Git. It cannot be undone from the dashboard.
         </p>
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <UButton
-            label="Cancel"
-            color="neutral"
-            variant="ghost"
-            @click="deleteOpen = false"
-          />
-          <UButton
-            label="Delete"
-            color="error"
-            :loading="deleting"
-            @click="deleteDocument"
-          />
+          <UButton label="Cancel" color="neutral" variant="ghost" @click="deleteOpen = false" />
+          <UButton label="Delete" color="error" :loading="deleting" @click="deleteDocument" />
         </div>
       </template>
     </UModal>
-  </div>
+  </AdminShell>
 </template>

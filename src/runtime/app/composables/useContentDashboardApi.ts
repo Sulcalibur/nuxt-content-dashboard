@@ -1,8 +1,3 @@
-export interface ContentDashboardDocument {
-  path: string
-  content: string
-}
-
 /** How far a save got: file, commit, push and deploy. */
 export interface ContentDashboardSaveResult {
   saved: boolean
@@ -11,7 +6,37 @@ export interface ContentDashboardSaveResult {
   deployed: boolean
   /** Short SHA of the content commit, when one was made. */
   commit: string | null
+  /** Content hash after the save, for the next conflict check. */
+  version?: string
   warnings: string[]
+}
+
+export interface ContentDashboardDocument {
+  path: string
+  content: string
+  /** Content hash from the server, sent back on save to detect conflicts. */
+  version?: string
+}
+
+export interface ContentHistoryEntry {
+  /** Short commit hash. */
+  commit: string
+  author: string
+  /** ISO date of the commit. */
+  date: string
+  message: string
+}
+
+export interface ContentSearchMatch {
+  path: string
+  /** 1-based line number of the match. */
+  line: number
+  text: string
+}
+
+export interface ContentMediaFile {
+  path: string
+  size: number
 }
 
 const API_BASE = '/api/content-dashboard'
@@ -27,8 +52,7 @@ function encodeDocumentPath(path: string): string {
 
 export function useContentDashboardApi() {
   return {
-    session: () =>
-      $fetch<{ authenticated: boolean }>(`${API_BASE}/session`),
+    session: () => $fetch<{ authenticated: boolean }>(`${API_BASE}/session`),
     login: (password: string) =>
       $fetch<{ authenticated: boolean }>(`${API_BASE}/login`, {
         method: 'POST',
@@ -44,10 +68,10 @@ export function useContentDashboardApi() {
       $fetch<ContentDashboardDocument>(
         `${API_BASE}/documents/${encodeDocumentPath(path)}`,
       ),
-    saveDocument: (path: string, content: string) =>
+    saveDocument: (path: string, content: string, version?: string) =>
       $fetch<ContentDashboardSaveResult>(
         `${API_BASE}/documents/${encodeDocumentPath(path)}`,
-        { method: 'PUT', body: { content } },
+        { method: 'PUT', body: { content, version } },
       ),
     createDocument: (path: string, content: string) =>
       $fetch<ContentDashboardSaveResult>(`${API_BASE}/documents`, {
@@ -64,7 +88,49 @@ export function useContentDashboardApi() {
         `${API_BASE}/documents/${encodeDocumentPath(path)}`,
         { method: 'DELETE' },
       ),
+    /** Git history of one document; `history` is null outside a repository. */
+    getHistory: (path: string) =>
+      $fetch<{ path: string; history: ContentHistoryEntry[] | null }>(
+        `${API_BASE}/documents/${encodeDocumentPath(path)}/history`,
+      ),
+    /** The document's content at one commit. */
+    getRevision: (path: string, commit: string) =>
+      $fetch<{ path: string; commit: string; content: string }>(
+        `${API_BASE}/documents/${encodeDocumentPath(path)}/revision`,
+        { query: { commit } },
+      ),
+    searchContent: (query: string) =>
+      $fetch<{ query: string; matches: ContentSearchMatch[] }>(
+        `${API_BASE}/search`,
+        { query: { q: query } },
+      ),
+    listMedia: () =>
+      $fetch<{ media: ContentMediaFile[] }>(`${API_BASE}/media`),
+    deleteMedia: (path: string) =>
+      $fetch(`${API_BASE}/media`, { method: 'DELETE', query: { path } }),
+    /** Collection and schema fields for a document (needs @nuxt/content). */
+    getSchema: (path: string) =>
+      $fetch<{ collection: string | null; fields: Record<string, string> }>(
+        `${API_BASE}/schema`,
+        { query: { path } },
+      ),
+    uploadMedia: (file: File, directory = '') => {
+      const body = new FormData()
+      body.append('file', file)
+      if (directory) body.append('directory', directory)
+      return $fetch<ContentDashboardSaveResult & { path: string; size: number }>(
+        `${API_BASE}/media`,
+        { method: 'POST', body },
+      )
+    },
   }
+}
+
+/** Human-readable file size. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} kB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
 /** The API's error message, or a generic one for network failures. */

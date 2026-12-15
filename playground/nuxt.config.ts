@@ -29,10 +29,7 @@ export default defineNuxtConfig({
   app: {
     head: {
       title: 'Sulcalibur',
-      meta: [
-        { name: 'viewport', content: 'width=device-width, initial-scale=1' },
-        { name: 'description', content: 'Writing, photos and notes from Sulcalibur.' },
-      ],
+      meta: [{ name: 'description', content: 'Writing, photos and notes from Sulcalibur.' }],
     },
   },
 })

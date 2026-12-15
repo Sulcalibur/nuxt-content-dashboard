@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import type { AuthFormField, FormSubmitEvent } from '@nuxt/ui'
 import {
   clearNuxtData,
   definePageMeta,
@@ -14,23 +15,34 @@ import {
 } from '../../composables/useContentDashboardApi'
 
 defineOptions({ name: 'ContentDashboardLoginPage' })
-definePageMeta({ layout: 'admin' })
+// The dashboard owns its whole surface: never inherit the host app's layout.
+definePageMeta({ layout: false })
 
 const { adminPath } = useRuntimeConfig().public.contentDashboard
 const api = useContentDashboardApi()
 
-const password = ref('')
-const error = ref('')
 const pending = ref(false)
+const error = ref('')
+
+const fields: AuthFormField[] = [
+  {
+    name: 'password',
+    type: 'password',
+    label: 'Password',
+    placeholder: 'Enter your password',
+    autocomplete: 'current-password',
+    required: true,
+  },
+]
 
 useSeoMeta({ title: 'Sign in · Content dashboard' })
 useHead({ meta: [{ name: 'robots', content: 'noindex, nofollow' }] })
 
-async function submit() {
+async function onSubmit({ data }: FormSubmitEvent<{ password: string }>) {
   error.value = ''
   pending.value = true
   try {
-    await api.login(password.value)
+    await api.login(data.password)
     // The dashboard may have cached an unauthenticated session earlier.
     clearNuxtData('content-dashboard-session')
     await navigateTo(adminPath)
@@ -43,39 +55,36 @@ async function submit() {
 </script>
 
 <template>
-  <main id="content-dashboard-main" class="flex min-h-dvh items-center justify-center bg-default p-4 text-default">
-    <UCard class="w-full max-w-sm">
-      <form class="space-y-4" @submit.prevent="submit">
-        <div class="space-y-1">
-          <h1 class="text-xl font-semibold">Content dashboard</h1>
-          <p class="text-sm text-muted">
-            Sign in to edit the site's content files.
-          </p>
-        </div>
+  <AdminShell>
+    <main id="content-dashboard-main" class="flex min-h-dvh flex-col items-center justify-center gap-6 bg-elevated/40 p-6">
+      <NuxtLink to="/" class="flex items-center gap-2.5 text-highlighted no-underline">
+        <span class="grid size-8 place-items-center rounded-md bg-inverted text-inverted">
+          <UIcon name="i-lucide-pen-line" class="size-4.5" aria-hidden="true" />
+        </span>
+        <span class="text-sm font-semibold tracking-tight">Content dashboard</span>
+      </NuxtLink>
 
-        <UAlert
-          v-if="error"
-          color="error"
-          variant="soft"
-          role="alert"
-          :title="error"
-        />
-
-        <div class="space-y-1">
-          <label for="dashboard-password" class="text-sm font-medium">
-            Password
-          </label>
-          <UInput
-            id="dashboard-password"
-            v-model="password"
-            type="password"
-            autocomplete="current-password"
-            required
-          />
-        </div>
-
-        <UButton type="submit" label="Sign in" block :loading="pending" />
-      </form>
-    </UCard>
-  </main>
+      <UPageCard class="w-full max-w-sm">
+        <UAuthForm
+          :fields="fields"
+          title="Sign in"
+          description="One shared password protects this dashboard."
+          icon="i-lucide-lock-keyhole"
+          :as="{ title: 'h1' }"
+          :submit="{ label: 'Enter dashboard', block: true }"
+          :loading="pending"
+          @submit="onSubmit"
+        >
+          <template #validation>
+            <UAlert v-if="error" color="error" variant="soft" icon="i-lucide-triangle-alert" role="alert" :title="error" />
+          </template>
+          <template #footer>
+            Set the password with
+            <code class="rounded bg-elevated px-1 py-0.5 font-mono">NUXT_CONTENT_DASHBOARD_PASSWORD</code>
+            in your environment.
+          </template>
+        </UAuthForm>
+      </UPageCard>
+    </main>
+  </AdminShell>
 </template>

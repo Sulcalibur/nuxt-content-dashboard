@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
 
-/** File types the dashboard may read and write. */
+/** File types the dashboard may read and write as documents. */
 export const ALLOWED_EXTENSIONS = new Set([
   '.md',
   '.mdx',
@@ -10,7 +10,23 @@ export const ALLOWED_EXTENSIONS = new Set([
   '.yaml',
 ])
 
-/** Thrown for any path that is not a plain document path inside the content directory. */
+/** File types the media library may list and upload. */
+export const MEDIA_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.avif',
+  '.svg',
+  '.pdf',
+  '.mp4',
+  '.webm',
+  '.mp3',
+  '.wav',
+])
+
+/** Thrown for any path that is not a plain file path inside the content directory. */
 export class UnsafePathError extends Error {
   constructor(message: string) {
     super(message)
@@ -42,25 +58,27 @@ function realpathWherePossible(path: string): string {
 }
 
 /**
- * Validates a client-supplied document path and returns its absolute location
- * inside `contentRoot`.
+ * Validates a client-supplied path and returns its absolute location inside
+ * `contentRoot`.
  *
  * Rejects null bytes, absolute paths, `..` segments, paths that resolve
- * outside the content directory (also through symlinks) and extensions that
- * are not in {@link ALLOWED_EXTENSIONS}.
+ * outside the content directory (also through symlinks) and extensions that are
+ * not in `extensions`.
  */
-export function assertSafeDocumentPath(
+function assertSafeFilePath(
   contentRoot: string,
   input: unknown,
+  extensions: Set<string>,
+  kind: string,
 ): string {
   if (typeof input !== 'string' || input.length === 0) {
-    throw new UnsafePathError('A document path is required.')
+    throw new UnsafePathError(`A ${kind} path is required.`)
   }
   if (input.length > 1024) {
-    throw new UnsafePathError('The document path is too long.')
+    throw new UnsafePathError(`The ${kind} path is too long.`)
   }
   if (input.includes('\0')) {
-    throw new UnsafePathError('The document path must not contain null bytes.')
+    throw new UnsafePathError(`The ${kind} path must not contain null bytes.`)
   }
   if (isAbsolute(input) || /^[a-z]:[\\/]/i.test(input)) {
     throw new UnsafePathError('Absolute paths are not allowed.')
@@ -70,27 +88,27 @@ export function assertSafeDocumentPath(
   // where a backslash in the input would otherwise sneak past the `..` check.
   const segments = input.split(/[\\/]+/)
   if (segments.includes('..')) {
-    throw new UnsafePathError('The document path must not contain ".." segments.')
+    throw new UnsafePathError(`The ${kind} path must not contain ".." segments.`)
   }
 
   const relativePath = segments
     .filter((segment) => segment && segment !== '.')
     .join('/')
   if (!relativePath) {
-    throw new UnsafePathError('A document path is required.')
+    throw new UnsafePathError(`A ${kind} path is required.`)
   }
 
   const extension = extname(relativePath).toLowerCase()
-  if (!ALLOWED_EXTENSIONS.has(extension)) {
+  if (!extensions.has(extension)) {
     throw new UnsafePathError(
-      `Only ${[...ALLOWED_EXTENSIONS].join(', ')} files can be edited.`,
+      `Only ${[...extensions].join(', ')} files are supported here.`,
     )
   }
 
   const root = resolve(contentRoot)
   const target = resolve(root, relativePath)
   if (target !== root && !target.startsWith(root + sep)) {
-    throw new UnsafePathError('The document path escapes the content directory.')
+    throw new UnsafePathError('The path escapes the content directory.')
   }
 
   // The lexical check above can be defeated by a symlink inside the content
@@ -98,8 +116,24 @@ export function assertSafeDocumentPath(
   const realRoot = realpathWherePossible(root)
   const realTarget = realpathWherePossible(target)
   if (realTarget !== realRoot && !realTarget.startsWith(realRoot + sep)) {
-    throw new UnsafePathError('The document path escapes the content directory.')
+    throw new UnsafePathError('The path escapes the content directory.')
   }
 
   return target
+}
+
+/** Validates an editable document path inside `contentRoot`. */
+export function assertSafeDocumentPath(
+  contentRoot: string,
+  input: unknown,
+): string {
+  return assertSafeFilePath(contentRoot, input, ALLOWED_EXTENSIONS, 'document')
+}
+
+/** Validates a media file path inside `contentRoot`. */
+export function assertSafeMediaPath(
+  contentRoot: string,
+  input: unknown,
+): string {
+  return assertSafeFilePath(contentRoot, input, MEDIA_EXTENSIONS, 'media')
 }

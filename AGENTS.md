@@ -56,9 +56,8 @@ Optional: `NUXT_CONTENT_DASHBOARD_SESSION_SECRET`,
 |---|---|
 | `src/module.ts` | Module definition, options, runtimeConfig, page/API registration |
 | `src/runtime/app/pages/admin/` | Dashboard pages (`index.vue`, `login.vue`) |
-| `src/runtime/app/components/` | Admin UI components (document tree, save status) |
+| `src/runtime/app/components/` | Admin UI components (shell, document tree, save status) |
 | `src/runtime/app/composables/` | Typed API client |
-| `src/runtime/app/layouts/` | Admin layout (wraps pages in `UApp`) |
 | `src/runtime/server/api/` | Admin API handlers under `/api/content-dashboard` |
 | `src/runtime/server/utils/` | Session auth, path safety, document IO, Git/deploy |
 | `playground/app/` | Demo public site (pages, layout, styles) |

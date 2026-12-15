@@ -25,18 +25,8 @@ const { data: docs } = await useAsyncData('nav', () => queryCollectionNavigation
             <NuxtLink to="/search" class="side-link">Search</NuxtLink>
           </nav>
           <p class="side-kicker side-kicker--second">Documents</p>
-          <nav>
-            <template v-for="item in docs ?? []" :key="item.path">
-              <NuxtLink :to="item.path" class="side-link">{{ item.title }}</NuxtLink>
-              <NuxtLink
-                v-for="child in item.children ?? []"
-                :key="child.path"
-                :to="child.path"
-                class="side-link side-link--child"
-              >
-                {{ child.title }}
-              </NuxtLink>
-            </template>
+          <nav aria-label="All documents">
+            <ContentTree :items="docs ?? []" />
           </nav>
         </aside>
 
