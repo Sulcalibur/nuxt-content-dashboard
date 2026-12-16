@@ -6,6 +6,7 @@ import {
   type PageFieldType,
   type ResolvedPageField,
 } from '../utils/page-types'
+import { isImageUrl } from '../utils/assets'
 
 interface Props {
   /** The whole document, frontmatter included. */
@@ -51,6 +52,8 @@ const entries = ref<Record<string, unknown>>({})
 /** Text being typed, before it is written to the YAML. */
 const drafts = ref<Record<string, string>>({})
 const problems = ref<Record<string, string>>({})
+/** Image URLs that failed to load, so their preview is not shown again. */
+const brokenPreviews = ref<Record<string, boolean>>({})
 const newKey = ref('')
 
 function refreshEntries() {
@@ -68,6 +71,7 @@ watch(
     document.value = data === null ? null : parseDocument(data)
     drafts.value = {}
     problems.value = {}
+    brokenPreviews.value = {}
     refreshEntries()
   },
   { immediate: true },
@@ -251,6 +255,17 @@ function pickMedia(key: string) {
   emit('pick-media', (url: string) => writeField(key, url))
 }
 
+/** The image shown beside a media field, when its URL names a picture that loads. */
+function previewFor(key: string): string {
+  const value = draftOf(key).trim()
+  if (!value || brokenPreviews.value[key] || !isImageUrl(value)) return ''
+  return value
+}
+
+function markBroken(key: string) {
+  brokenPreviews.value = { ...brokenPreviews.value, [key]: true }
+}
+
 function defaultFor(key: string): unknown {
   switch (widgetFor(key)) {
     case 'toggle':
@@ -328,7 +343,14 @@ function initFrontmatter() {
               class="w-full"
               @update:model-value="(value: unknown) => onTags(key, value)"
             />
-            <div v-else-if="widgetFor(key) === 'media'" class="flex gap-2">
+            <div v-else-if="widgetFor(key) === 'media'" class="flex items-center gap-2">
+              <img
+                v-if="previewFor(key)"
+                :src="previewFor(key)"
+                alt=""
+                class="size-9 shrink-0 rounded border border-default bg-elevated object-cover"
+                @error="markBroken(key)"
+              >
               <UInput
                 :model-value="draftOf(key)"
                 placeholder="/uploads/image.png"

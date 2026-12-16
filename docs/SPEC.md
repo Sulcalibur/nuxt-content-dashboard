@@ -202,6 +202,36 @@ Done when:
   arrive already rewritten); a test replays that rewrite and asserts the
   resolved types are unchanged by it.
 
+### Phase 6: asset previews and drag-to-insert
+
+Status: built on 2026-12-16 and checked in headless Chromium against the
+playground: media grid, filter, click-to-insert, frontmatter thumbnail, and
+dragging a snippet, a component with props and the Image snippet onto the
+editor.
+
+Done when:
+
+- The media library is a searchable grid of tiles (up to four columns in a
+  wide modal): images shown as loaded thumbnails, other files as a type icon
+  and extension, each with its name, folder, size and delete action, plus a
+  file count that reflects the filter. Upload, destination and folder controls
+  stay.
+- Clicking a tile inserts Markdown at the cursor — an image tag for pictures,
+  a link for anything else — or sets the field when the library was opened for
+  one.
+- A media field in the Frontmatter form shows a small thumbnail when its value
+  is an image URL that loads; broken URLs fall back to the plain input.
+- Palette components and snippets can be dragged onto the editor. Dropping
+  inserts at the cursor position from when the drag started: a snippet or a
+  prop-less component inserts directly, a component with props or slots opens
+  its form and inserts at the drop spot, and the Image snippet opens the media
+  library and inserts the pick there. The palette closes after a drop; the
+  editor shows a dashed drop outline while dragging.
+- The drag payload has its own MIME type and is decoded defensively; ordinary
+  text drags and file drops behave as before (files still upload).
+- Unit tests cover asset classification, Markdown for assets, and the drag
+  payload encoding/decoding.
+
 ## Out of scope, for now
 
 Slice 2 (custom dashboard sections as in Kirby's `site.yml`) and slice 3

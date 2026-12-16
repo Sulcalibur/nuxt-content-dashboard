@@ -4,11 +4,17 @@ import type { PaletteComponent } from '../utils/palette'
 import type { PaletteValue } from '../utils/mdc'
 import { componentBlock } from '../utils/mdc'
 import { PALETTE_SNIPPETS, type PaletteSnippet } from '../utils/snippets'
+import {
+  DRAG_MIME,
+  encodeDragPayload,
+  type DragPayload,
+} from '../utils/drag'
 
 /**
  * The insert palette: the host's content components (with a small form for
- * their props and slots) and plain Markdown snippets. The page decides where
- * the text goes; this component only produces it.
+ * their props and slots) and plain Markdown snippets. Rows can be clicked to
+ * insert at the cursor, or dragged onto the editor to insert where dropped.
+ * The page decides where the text goes; this component only produces it.
  */
 const props = defineProps<{
   components: PaletteComponent[]
@@ -99,6 +105,42 @@ function insertSnippet(snippet: PaletteSnippet) {
   }
   insertText({ text: snippet.text, caret: snippet.caret ?? snippet.text.length })
 }
+
+/** Puts a payload on the drag so the editor can insert it where it is dropped. */
+function startDrag(event: DragEvent, payload: DragPayload) {
+  const transfer = event.dataTransfer
+  if (!transfer) return
+  transfer.setData(DRAG_MIME, encodeDragPayload(payload))
+  transfer.effectAllowed = 'copy'
+}
+
+function dragComponent(event: DragEvent, entry: PaletteComponent) {
+  // Components with props or slots need the form, so only the name travels;
+  // the editor opens this palette on that component when it is dropped.
+  startDrag(
+    event,
+    entry.props.length || entry.slots.length
+      ? { kind: 'component', name: entry.name }
+      : { kind: 'insert', ...componentBlock(entry, {}, {}) },
+  )
+}
+
+function dragSnippet(event: DragEvent, snippet: PaletteSnippet) {
+  startDrag(
+    event,
+    snippet.action === 'image'
+      ? { kind: 'image' }
+      : { kind: 'insert', text: snippet.text, caret: snippet.caret ?? snippet.text.length },
+  )
+}
+
+defineExpose({
+  /** Opens the form for a component, or inserts it when it needs no values. */
+  chooseByName(name: string) {
+    const entry = props.components.find((item) => item.name === name)
+    if (entry) choose(entry)
+  },
+})
 </script>
 
 <template>
@@ -204,6 +246,9 @@ function insertSnippet(snippet: PaletteSnippet) {
             aria-label="Search components and snippets"
             autofocus
           />
+          <p class="mb-1.5 px-2 text-[11px] text-muted">
+            Drag a block into the editor, or click to add it at the cursor.
+          </p>
           <div class="max-h-[50dvh] overflow-auto">
             <p v-if="!components.length && !snippets.length" class="px-2 py-4 text-sm text-muted">
               Nothing matches “{{ query }}”.
@@ -217,11 +262,14 @@ function insertSnippet(snippet: PaletteSnippet) {
                 v-for="entry of components"
                 :key="entry.name"
                 type="button"
-                class="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-elevated"
+                draggable="true"
+                class="group flex w-full cursor-grab items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-elevated active:cursor-grabbing"
+                title="Drag into the editor, or click to add"
                 @click="choose(entry)"
+                @dragstart="dragComponent($event, entry)"
               >
                 <UIcon name="i-lucide-box" class="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden="true" />
-                <span class="min-w-0">
+                <span class="min-w-0 flex-1">
                   <span class="block truncate text-sm">{{ entry.label }}</span>
                   <span class="block truncate font-mono text-[10px] text-dimmed">
                     ::{{ entry.name }}
@@ -229,6 +277,7 @@ function insertSnippet(snippet: PaletteSnippet) {
                     <template v-if="entry.slots.length"> · {{ entry.slots.length }} slots</template>
                   </span>
                 </span>
+                <UIcon name="i-lucide-grip-vertical" class="mt-0.5 size-3.5 shrink-0 text-dimmed opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true" />
               </button>
             </template>
 
@@ -240,14 +289,18 @@ function insertSnippet(snippet: PaletteSnippet) {
                 v-for="snippet of snippets"
                 :key="snippet.id"
                 type="button"
-                class="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-elevated"
+                draggable="true"
+                class="group flex w-full cursor-grab items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-elevated active:cursor-grabbing"
+                title="Drag into the editor, or click to add"
                 @click="insertSnippet(snippet)"
+                @dragstart="dragSnippet($event, snippet)"
               >
                 <UIcon :name="snippet.icon" class="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden="true" />
-                <span class="min-w-0">
+                <span class="min-w-0 flex-1">
                   <span class="block truncate text-sm">{{ snippet.label }}</span>
                   <span class="block truncate text-[11px] text-muted">{{ snippet.description }}</span>
                 </span>
+                <UIcon name="i-lucide-grip-vertical" class="mt-0.5 size-3.5 shrink-0 text-dimmed opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true" />
               </button>
             </template>
           </div>

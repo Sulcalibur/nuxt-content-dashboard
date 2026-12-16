@@ -21,6 +21,14 @@ import {
   type TemplateValues,
 } from '../../utils/page-types'
 import { findMdcProblems } from '../../utils/mdc'
+import {
+  assetIcon,
+  assetMarkdown,
+  fileExtension,
+  fileName,
+  isImagePath,
+} from '../../utils/assets'
+import { DRAG_MIME, decodeDragPayload, hasDragPayload } from '../../utils/drag'
 
 definePageMeta({ layout: false })
 
@@ -151,12 +159,28 @@ const isMarkdown = computed(() =>
 
 const paletteOpen = ref(false)
 const paletteQuery = ref('')
+/** Lets a dropped component open its form in the palette. */
+const paletteRef = ref<{ chooseByName: (name: string) => void } | null>(null)
 /** The text an insert replaces; set by the slash command, null otherwise. */
 const paletteRange = ref<{ start: number; end: number } | null>(null)
+/** Where a block dropped from the palette goes, captured from the cursor. */
+const dropRange = ref<{ start: number; end: number } | null>(null)
 
 watch(paletteOpen, (value) => {
-  if (!value) paletteRange.value = null
+  if (!value) {
+    paletteRange.value = null
+    dropRange.value = null
+  }
 })
+
+/** The editor's current selection, clamped to the document. */
+function editorSelection(): { start: number; end: number } {
+  const textarea = document.getElementById('document-content') as HTMLTextAreaElement | null
+  const length = content.value.length
+  const start = Math.max(0, Math.min(textarea?.selectionStart ?? length, length))
+  const end = Math.max(start, Math.min(textarea?.selectionEnd ?? length, length))
+  return { start, end }
+}
 
 /**
  * A `/` typed at the start of a line opens the palette; the text after it
@@ -179,13 +203,10 @@ function detectSlashCommand() {
   }
 }
 
-/** Inserts palette text at the caret, or in place of the slash command. */
+/** Inserts palette text at the drop point, the slash command or the caret. */
 function insertSnippet({ text, caret }: { text: string; caret: number }) {
   const textarea = document.getElementById('document-content') as HTMLTextAreaElement | null
-  const range = paletteRange.value ?? {
-    start: textarea?.selectionStart ?? content.value.length,
-    end: textarea?.selectionEnd ?? content.value.length,
-  }
+  const range = dropRange.value ?? paletteRange.value ?? editorSelection()
   const before = content.value.slice(0, range.start)
   const after = content.value.slice(range.end)
   // Blocks start on their own line.
@@ -194,6 +215,7 @@ function insertSnippet({ text, caret }: { text: string; caret: number }) {
 
   content.value = `${before}${lead}${text}${trail}${after}`
   paletteRange.value = null
+  dropRange.value = null
   if (editorTab.value === 'preview') {
     editorTab.value = layout.value === 'preview' ? 'split' : layout.value
   }
@@ -789,6 +811,8 @@ const mediaMaxSize = ref(0)
 const mediaTruncated = ref(false)
 const mediaPending = ref(false)
 const mediaError = ref('')
+/** Filter typed in the media library; matches paths. */
+const mediaSearch = ref('')
 const mediaInput = ref<HTMLInputElement | null>(null)
 /** Set while the palette waits for a file: the media library fills a prop instead of the document. */
 const mediaPick = ref<((url: string, name: string) => void) | null>(null)
@@ -806,12 +830,20 @@ const mediaDestinationItems = computed(() =>
   })),
 )
 
-const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg'])
+/** The files the library shows: filtered by the search box, in path order. */
+const mediaFiltered = computed(() => {
+  const needle = mediaSearch.value.trim().toLowerCase()
+  if (!needle) return mediaFiles.value
+  return mediaFiles.value.filter((file) => file.path.toLowerCase().includes(needle))
+})
 
-function isImage(path: string): boolean {
-  const dot = path.lastIndexOf('.')
-  return dot !== -1 && imageExtensions.has(path.slice(dot).toLowerCase())
-}
+/** "3 files", or "2 of 5 files" while a filter is active. */
+const mediaCountLabel = computed(() => {
+  const total = mediaFiles.value.length
+  const shown = mediaFiltered.value.length
+  const noun = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`
+  return shown === total ? noun(total) : `${shown} of ${noun(total)}`
+})
 
 async function refreshMedia() {
   mediaPending.value = true
@@ -824,6 +856,10 @@ async function refreshMedia() {
     mediaMaxSize.value = listing.maxSize
     mediaTruncated.value = listing.truncated
   } catch (cause) {
+    // Never show another destination's files under a destination that failed
+    // to list (for example an S3 bucket whose credentials are missing).
+    mediaFiles.value = []
+    mediaTruncated.value = false
     mediaError.value = contentDashboardErrorMessage(cause)
   } finally {
     mediaPending.value = false
@@ -831,6 +867,7 @@ async function refreshMedia() {
 }
 
 async function openMedia() {
+  mediaSearch.value = ''
   mediaOpen.value = true
   await refreshMedia()
 }
@@ -857,14 +894,14 @@ async function onMediaPicked(event: Event) {
 
 function insertMedia(file: ContentMediaFile) {
   mediaOpen.value = false
+  const name = fileName(file.path)
   if (mediaPick.value) {
     const pick = mediaPick.value
     mediaPick.value = null
-    pick(file.url, file.path.slice(file.path.lastIndexOf('/') + 1))
+    pick(file.url, name)
     return
   }
-  const name = file.path.slice(file.path.lastIndexOf('/') + 1)
-  content.value = `${content.value.replace(/\s*$/, '')}\n\n![${name}](${file.url})\n`
+  insertSnippet(assetMarkdown(file))
   setTab('write')
 }
 
@@ -877,7 +914,10 @@ function pickImage(set: (url: string, name: string) => void) {
 /* ----------------------------- drop and paste ---------------------------- */
 
 const uploading = ref(0)
-const dragging = ref(false)
+/** What is being dragged over the editor: files to upload, or a palette block. */
+const dragKind = ref<'files' | 'insert' | null>(null)
+/** The cursor position when a palette drag began; kept if the editor loses focus. */
+const dragRange = ref<{ start: number; end: number } | null>(null)
 
 /** Uploads image files to the default destination and inserts them at the caret. */
 async function uploadImages(files: File[]) {
@@ -902,9 +942,7 @@ async function uploadImages(files: File[]) {
     uploading.value++
     try {
       const uploaded = await api.uploadMedia(file, { destination })
-      const name = uploaded.path.slice(uploaded.path.lastIndexOf('/') + 1)
-      const text = `![${name}](${uploaded.url})`
-      insertSnippet({ text, caret: text.length })
+      insertSnippet(assetMarkdown({ url: uploaded.url, path: uploaded.path }))
     } catch (cause) {
       error.value = contentDashboardErrorMessage(cause)
     } finally {
@@ -913,20 +951,71 @@ async function uploadImages(files: File[]) {
   }
 }
 
-function isFileDrag(event: DragEvent): boolean {
-  return event.dataTransfer?.types.includes('Files') ?? false
+function dragKindOf(event: DragEvent): 'files' | 'insert' | null {
+  const types = event.dataTransfer?.types
+  if (!types) return null
+  if (types.includes('Files')) return 'files'
+  if (hasDragPayload(types)) return 'insert'
+  return null
+}
+
+function onDragEnter(event: DragEvent) {
+  const kind = dragKindOf(event)
+  if (!kind) return
+  if (!dragKind.value && kind === 'insert') dragRange.value = editorSelection()
+  dragKind.value = kind
+}
+
+function onDragOver(event: DragEvent) {
+  const kind = dragKind.value ?? dragKindOf(event)
+  if (!kind) return
+  if (!dragKind.value) {
+    if (kind === 'insert') dragRange.value = editorSelection()
+    dragKind.value = kind
+  }
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+}
+
+/** A palette block dropped on the editor is inserted where the cursor was. */
+function dropBlock(payload: NonNullable<ReturnType<typeof decodeDragPayload>>) {
+  const range = dragRange.value ?? editorSelection()
+  dragRange.value = null
+  dropRange.value = range
+  if (payload.kind === 'insert') {
+    insertSnippet({ text: payload.text, caret: payload.caret })
+    paletteOpen.value = false
+    return
+  }
+  if (payload.kind === 'image') {
+    paletteOpen.value = false
+    pickImage((url, name) => {
+      insertSnippet({ text: `![${name}](${url})`, caret: `![${name}](${url})`.length })
+    })
+    return
+  }
+  // Props need filling in: open the palette on that component; inserting uses
+  // the saved drop position.
+  paletteOpen.value = true
+  void nextTick(() => paletteRef.value?.chooseByName(payload.name))
 }
 
 function onDrop(event: DragEvent) {
-  dragging.value = false
-  const files = [...(event.dataTransfer?.files ?? [])]
-  if (files.length) void uploadImages(files)
+  const kind = dragKind.value ?? dragKindOf(event)
+  dragKind.value = null
+  if (kind === 'files') {
+    const files = [...(event.dataTransfer?.files ?? [])]
+    if (files.length) void uploadImages(files)
+    return
+  }
+  if (kind !== 'insert') return
+  const payload = decodeDragPayload(event.dataTransfer?.getData(DRAG_MIME))
+  if (payload) dropBlock(payload)
 }
 
 function onDragLeave(event: DragEvent) {
   // Moving onto a child element is not leaving the editor.
   if (!event.currentTarget || !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) {
-    dragging.value = false
+    dragKind.value = null
   }
 }
 
@@ -1131,6 +1220,7 @@ async function logout() {
                 @click="setTab(tab.value)"
               />
               <AdminComponentPalette
+                ref="paletteRef"
                 v-model:open="paletteOpen"
                 v-model:query="paletteQuery"
                 :components="palette"
@@ -1153,16 +1243,18 @@ async function logout() {
                 class="relative flex min-h-0 min-w-0 flex-col"
                 :class="editorTab === 'split' ? 'shrink-0' : 'flex-1'"
                 :style="editorTab === 'split' ? { width: `${splitRatio * 100}%` } : undefined"
-                @dragenter.prevent="dragging = isFileDrag($event)"
-                @dragover.prevent
+                @dragenter.prevent="onDragEnter"
+                @dragover.prevent="onDragOver"
                 @dragleave.prevent="onDragLeave"
                 @drop.prevent="onDrop"
               >
                 <div
-                  v-if="dragging"
+                  v-if="dragKind"
                   class="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-lg border-2 border-dashed border-primary bg-default/80"
                 >
-                  <p class="text-sm font-medium text-highlighted">Drop images to upload them</p>
+                  <p class="text-sm font-medium text-highlighted">
+                    {{ dragKind === 'files' ? 'Drop images to upload them' : 'Drop to insert at the cursor' }}
+                  </p>
                 </div>
                 <UAlert
                   v-if="restoredCommit"
@@ -1329,9 +1421,14 @@ async function logout() {
     </UModal>
 
     <!-- Media library -->
-    <UModal v-model:open="mediaOpen" title="Media library" description="Upload files and insert them into the document.">
+    <UModal
+      v-model:open="mediaOpen"
+      title="Media library"
+      :description="mediaPick ? 'Choose a file for this field.' : 'Browse uploads and insert them into the document.'"
+      :ui="{ content: 'max-w-4xl' }"
+    >
       <template #body>
-        <UAlert v-if="mediaError" color="error" variant="soft" icon="i-lucide-triangle-alert" :title="mediaError" class="mb-3" />
+        <UAlert v-if="mediaError" color="error" variant="soft" icon="i-lucide-triangle-alert" :title="mediaError" class="mb-3 [overflow-wrap:anywhere]" />
         <div class="mb-2 flex flex-wrap items-center gap-2">
           <input ref="mediaInput" type="file" multiple class="hidden" @change="onMediaPicked">
           <UButton icon="i-lucide-upload" label="Upload files" size="sm" :loading="mediaPending" @click="mediaInput?.click()" />
@@ -1352,20 +1449,67 @@ async function logout() {
             aria-label="Folder inside the destination"
             autocomplete="off"
           />
+          <UInput
+            v-model="mediaSearch"
+            icon="i-lucide-search"
+            placeholder="Filter files…"
+            size="sm"
+            class="ms-auto w-48"
+            aria-label="Filter media files"
+            autocomplete="off"
+          />
         </div>
-        <p v-if="mediaMaxSize" class="mb-3 text-xs text-muted">Images, PDF and media, up to {{ formatBytes(mediaMaxSize) }} each.</p>
-        <p v-if="mediaPending" class="text-sm text-muted">Loading media…</p>
-        <p v-else-if="!mediaFiles.length" class="text-sm text-muted">No media files here yet.</p>
-        <ul v-else class="max-h-[50dvh] space-y-1 overflow-auto">
-          <li v-for="file in mediaFiles" :key="file.path" class="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-elevated">
-            <img v-if="isImage(file.path)" :src="file.url" alt="" class="size-9 shrink-0 rounded border border-default object-cover">
-            <UIcon v-else name="i-lucide-file" class="size-5 shrink-0 text-muted" aria-hidden="true" />
-            <div class="min-w-0 flex-1">
-              <p class="truncate font-mono text-xs">{{ file.path }}</p>
-              <p class="text-[10px] text-dimmed">{{ formatBytes(file.size) }}</p>
+        <p class="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+          <span v-if="mediaMaxSize">Images, PDF and media, up to {{ formatBytes(mediaMaxSize) }} each.</span>
+          <span v-if="mediaFiles.length" class="font-mono text-[11px] text-dimmed">
+            {{ mediaCountLabel }}
+          </span>
+        </p>
+        <p v-if="mediaPending" class="flex items-center gap-2 py-6 text-sm text-muted">
+          <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
+          Loading media…
+        </p>
+        <div v-else-if="!mediaFiles.length" class="flex flex-col items-center gap-1.5 py-10 text-center">
+          <UIcon name="i-lucide-image-plus" class="size-8 text-dimmed" aria-hidden="true" />
+          <p class="text-sm font-medium text-highlighted">No media files here yet</p>
+          <p class="text-xs text-muted">Upload files to use them in your documents.</p>
+        </div>
+        <p v-else-if="!mediaFiltered.length" class="py-8 text-center text-sm text-muted">
+          No files match “{{ mediaSearch }}”.
+        </p>
+        <ul v-else class="grid max-h-[52dvh] grid-cols-2 gap-3 overflow-auto pe-1 sm:grid-cols-3 lg:grid-cols-4">
+          <li
+            v-for="file in mediaFiltered"
+            :key="file.path"
+            class="group flex flex-col overflow-hidden rounded-lg border border-default bg-default"
+          >
+            <button
+              type="button"
+              class="relative block aspect-[4/3] w-full overflow-hidden bg-elevated text-muted disabled:cursor-not-allowed disabled:opacity-60"
+              :aria-label="`${mediaPick ? 'Use' : 'Insert'} ${fileName(file.path)}`"
+              :disabled="!selectedPath && !mediaPick"
+              :title="file.path"
+              @click="insertMedia(file)"
+            >
+              <img v-if="isImagePath(file.path)" :src="file.url" alt="" loading="lazy" class="size-full object-cover">
+              <span v-else class="flex size-full flex-col items-center justify-center gap-1.5">
+                <UIcon :name="assetIcon(file.path)" class="size-8" aria-hidden="true" />
+                <span class="font-mono text-[10px] tracking-wider text-dimmed uppercase">{{ fileExtension(file.path) || 'file' }}</span>
+              </span>
+              <span class="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-inverted/80 px-2 py-1 text-[11px] font-medium text-inverted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                <UIcon :name="mediaPick ? 'i-lucide-corner-down-left' : 'i-lucide-plus'" class="size-3" aria-hidden="true" />
+                {{ mediaPick ? 'Use' : 'Insert' }}
+              </span>
+            </button>
+            <div class="flex items-center gap-1 px-2 py-1.5">
+              <div class="min-w-0 flex-1">
+                <p class="truncate font-mono text-[11px]" :title="file.path">{{ fileName(file.path) }}</p>
+                <p class="truncate text-[10px] text-dimmed">
+                  <template v-if="file.path.includes('/')">{{ file.path.slice(0, file.path.lastIndexOf('/')) }} · </template>{{ formatBytes(file.size) }}
+                </p>
+              </div>
+              <UButton icon="i-lucide-trash-2" size="xs" color="error" variant="ghost" :aria-label="`Delete ${file.path}`" @click="deleteMedia(file)" />
             </div>
-            <UButton icon="i-lucide-corner-down-left" :label="mediaPick ? 'Use' : 'Insert'" size="xs" color="neutral" variant="ghost" :disabled="!selectedPath && !mediaPick" @click="insertMedia(file)" />
-            <UButton icon="i-lucide-trash-2" size="xs" color="error" variant="ghost" :aria-label="`Delete ${file.path}`" @click="deleteMedia(file)" />
           </li>
         </ul>
         <p v-if="mediaTruncated" class="mt-2 text-xs text-muted">Only the first 10,000 files are listed.</p>

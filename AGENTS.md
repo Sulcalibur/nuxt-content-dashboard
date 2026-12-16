@@ -65,7 +65,7 @@ Optional: `NUXT_CONTENT_DASHBOARD_SESSION_SECRET`,
 | `src/runtime/app/components/` | Admin UI components (shell, document tree, save status, diff, frontmatter, history, preview, palette) |
 | `src/runtime/app/mdc/` | MDC preview, registered only in apps with `@nuxt/content` |
 | `src/runtime/app/composables/` | Typed API client |
-| `src/runtime/app/utils/` | Pure helpers: page types (blueprints) and their resolver, MDC blocks and checks, palette entries, component source parsing, snippets |
+| `src/runtime/app/utils/` | Pure helpers: page types (blueprints) and their resolver, MDC blocks and checks, palette entries, component source parsing, snippets, asset classification and drag payloads |
 | `src/palette-discovery.ts` | Reads the host's `components/content/` for the palette |
 | `src/runtime/server/api/` | Admin API handlers under `/api/content-dashboard` |
 | `src/runtime/server/utils/` | Session auth, path safety, document IO, Git/deploy, media destinations and drivers |
@@ -125,7 +125,19 @@ column). Page collections do have `path`, `title`, etc.
 - Palette: `src/palette-discovery.ts` reads the host's `components/content/`
   at build time and `contentDashboard.components` adds manual entries; both go
   into public runtime config. The editor inserts MDC blocks built by
-  `utils/mdc.ts` and lists problems found by `findMdcProblems`.
+  `utils/mdc.ts` and lists problems found by `findMdcProblems`. Palette rows
+  are also draggable: `drag.ts` defines the payload and `index.vue` handles
+  the drop on the editor (`onDrop`/`dropBlock`). A prop-less component or
+  snippet travels as `{ kind: 'insert' }`; a component with props travels as
+  `{ kind: 'component', name }` and the page opens the palette form through
+  `paletteRef.chooseByName`, inserting at the saved drop range. The media
+  library is a grid of tiles built with `utils/assets.ts` (image previews,
+  type icons, asset Markdown); `dropRange` is what makes a drop insert where
+  the cursor was.
+- Media library: `index.vue`'s media modal is a searchable grid; clicking a
+  tile inserts image Markdown for pictures and a link for anything else, or
+  fills the waiting field when `mediaPick` is set. Frontmatter media fields
+  show a thumbnail for image URLs that load (`isImageUrl`).
 - Checks: MDC problems are computed in the browser; links and images are
   checked by `POST /check` (`utils/links.ts`) against the content directory
   and the local media destinations.

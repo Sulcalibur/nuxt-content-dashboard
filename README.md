@@ -277,6 +277,18 @@ configuration. File names are slugified and made unique, the content type comes
 from the extension, and only image, PDF, video and audio extensions are
 accepted. Object-storage uploads are not committed to Git.
 
+The media library — opened from the image button in the header, the **Insert**
+palette's Image entry, or any image/media field — is a searchable grid. Images
+show as thumbnails, other files (PDF, audio, video, archives) show a type icon,
+and the filter box matches file paths. Clicking a tile inserts it at the
+cursor: an image tag for pictures (`![name](url)`), a link for anything else
+(`[name](url)`). When the library was opened to fill a field (a component prop
+or a frontmatter media field), clicking a tile sets the field instead. Deleting
+a file from the library commits the deletion for local destinations.
+
+A media field in the Frontmatter form shows a small thumbnail beside its URL
+when the value names an image that loads.
+
 SVG uploads are **off by default**: an SVG is served from the site's own origin
 and can carry scripts. Set `media.svg: 'allow'` to accept them.
 
@@ -318,6 +330,15 @@ palette. It lists every `.vue` file in the host's `components/content/`
 directory, with the props and named slots read from each file, plus plain
 Markdown snippets (heading, image, link, table, code block, quote, list,
 divider, excerpt divider, frontmatter value, styled text).
+
+Palette rows can be **clicked** or **dragged onto the editor**:
+
+- Clicking inserts at the cursor (or replaces the `/text` slash command).
+- Dragging a row onto the editor inserts it where the cursor was when the drag
+  started. A snippet or a component without props goes in straight away; a
+  component with props or slots opens its form and inserts at that same spot;
+  the **Image** snippet opens the media library and puts the chosen file there.
+  While dragging over the editor, a dashed outline says where the block will go.
 
 Choosing a component with props or slots shows a small form and inserts a
 valid MDC block at the cursor:
