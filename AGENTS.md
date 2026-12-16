@@ -173,6 +173,14 @@ column). Page collections do have `path`, `title`, etc.
 - The module's frontmatter form stores fields in a `yaml` document, so editing
   one field rewrites only that key; do not go back to `parse`/`stringify` of
   the whole object or comments and key order are lost.
+- The dashboard's own stylesheet (`src/dashboard-css.ts`, generated as
+  `nuxt-content-dashboard.css`) is scoped by the class the admin pages put on
+  `<html>`. It paints the surface with `--ui-bg`/`--ui-text` (a host's `body`
+  background must not show through in dark mode), sets `color-scheme`, raises
+  dark `--ui-text-dimmed` for contrast and hides DevTools. Do not use a bare
+  `<code>` element in dashboard markup: a host's unlayered `code` rule beats
+  Tailwind utilities, which live in `@layer utilities`, so the chip goes white
+  in dark mode (DR-029).
 - Nuxt Content registers `components/content/` when the server starts: a
   component added to a directory that did not exist yet needs a dev-server
   restart.

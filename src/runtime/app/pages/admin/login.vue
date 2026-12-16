@@ -83,7 +83,7 @@ async function onSubmit({ data }: FormSubmitEvent<{ password: string }>) {
           </template>
           <template #footer>
             Set the password with
-            <code class="rounded bg-elevated px-1 py-0.5 font-mono">NUXT_CONTENT_DASHBOARD_PASSWORD</code>
+            <span class="rounded bg-elevated px-1 py-0.5 font-mono">NUXT_CONTENT_DASHBOARD_PASSWORD</span>
             in your environment.
           </template>
         </UAuthForm>

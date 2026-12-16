@@ -29,6 +29,7 @@ import {
   mergePaletteComponents,
 } from './palette-discovery'
 import { tailwindSourcePlugin } from './tailwind-source'
+import { DASHBOARD_STYLESHEET, dashboardCss } from './dashboard-css'
 import type { PaletteComponentOption } from './runtime/app/utils/palette'
 import {
   resolvePageTypes,
@@ -492,16 +493,14 @@ export default defineNuxtModule<ModuleOptions>({
       addApiHandler('/schema', 'get', 'schema.get')
     }
 
-    // Nuxt DevTools draws a floating toggle (`devframes-dock-embedded`) that
-    // lands on top of the dashboard's own controls. The admin pages mark
-    // `<html>` with a class, and this stylesheet hides the toggle there; the
-    // rest of the host app keeps DevTools.
+    // The dashboard's own surface, `color-scheme` and the DevTools toggle:
+    // see `src/dashboard-css.ts`. Scoped to the admin pages by the class they
+    // put on `<html>`; the rest of the host app is untouched.
     nuxt.options.css.push(
       addTemplate({
-        filename: 'nuxt-content-dashboard-devtools.css',
+        filename: DASHBOARD_STYLESHEET,
         write: true,
-        getContents: () =>
-          '.nuxt-content-dashboard-page devframes-dock-embedded { display: none !important; }',
+        getContents: () => dashboardCss,
       }).dst,
     )
 

@@ -399,12 +399,13 @@ describe('nuxt-content-dashboard module', () => {
     )
   })
 
-  it('hides Nuxt DevTools on the dashboard pages', async () => {
+  it('adds the dashboard stylesheet (surface, color-scheme, DevTools)', async () => {
     const nuxt = createNuxt()
     await runModule({}, nuxt)
 
-    expect(nuxt.options.css).toContain(
-      '#build/nuxt-content-dashboard-devtools.css',
+    expect(nuxt.options.css).toContain('#build/nuxt-content-dashboard.css')
+    expect(addTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({ filename: 'nuxt-content-dashboard.css' }),
     )
   })
 })

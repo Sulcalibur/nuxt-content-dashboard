@@ -1413,7 +1413,7 @@ async function logout() {
     <UModal v-model:open="deleteOpen" title="Delete document">
       <template #body>
         <p class="text-sm text-default">
-          Delete <code class="rounded bg-elevated px-1 py-0.5 font-mono">{{ selectedPath }}</code>?
+          Delete <span class="rounded bg-elevated px-1 py-0.5 font-mono">{{ selectedPath }}</span>?
         </p>
         <p class="mt-2 text-sm text-muted">
           The file is removed and the deletion is committed to Git. It cannot be undone from the dashboard.
