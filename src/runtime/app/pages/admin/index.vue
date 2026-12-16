@@ -13,6 +13,13 @@ import {
 import type { ContentDashboardSaveResult, ContentMediaDestination, ContentMediaFile } from '../../composables/useContentDashboardApi'
 import { contentDashboardErrorMessage, formatBytes, useContentDashboardApi } from '../../composables/useContentDashboardApi'
 import type { PaletteComponent } from '../../utils/palette'
+import {
+  matchPageType,
+  slugifyTitle,
+  starterDocument,
+  type ResolvedPageType,
+  type TemplateValues,
+} from '../../utils/page-types'
 import { findMdcProblems } from '../../utils/mdc'
 
 definePageMeta({ layout: false })
@@ -21,6 +28,8 @@ const runtimeConfig = useRuntimeConfig().public.contentDashboard
 const { adminPath, content: hasContent } = runtimeConfig
 /** Nuxt widens the generated runtime-config types; the palette is asserted here. */
 const palette = runtimeConfig.palette as unknown as PaletteComponent[]
+/** Page types, resolved at module setup. */
+const pageTypes = runtimeConfig.types as unknown as ResolvedPageType[]
 const api = useContentDashboardApi()
 
 // The session is checked during SSR too (`useRequestFetch` forwards the
@@ -277,12 +286,14 @@ const fmVersion = ref(0)
 const restoredCommit = ref('')
 /** Collection and schema fields, when Nuxt Content can tell us. */
 const schema = ref<{ collection: string | null; fields: Record<string, string> } | null>(null)
+/** Page type of the open document, from its path. */
+const activeType = computed(() => matchPageType(selectedPath.value ?? '', pageTypes))
 
 const createOpen = ref(false)
 const createTitle = ref('')
 const createPath = ref('')
 const createPathTouched = ref(false)
-const createTemplate = ref<'page' | 'blog' | 'data' | 'blank'>('page')
+const createTemplate = ref('page')
 const creating = ref(false)
 const renameOpen = ref(false)
 const renameTo = ref('')
@@ -516,23 +527,45 @@ async function overwriteWithMine() {
 
 /* ----------------------------- create page ----------------------------- */
 
-const templateOptions = [
+/** Fallback templates when no page type declares a create template. */
+const legacyTemplates = [
   { label: 'Page', value: 'page' },
   { label: 'Blog post', value: 'blog' },
   { label: 'Data file (JSON)', value: 'data' },
   { label: 'Blank file', value: 'blank' },
 ]
 
-function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-}
+const creatableTypes = computed(() => pageTypes.filter((type) => type.create))
+
+const templateOptions = computed(() =>
+  creatableTypes.value.length
+    ? [
+        ...creatableTypes.value.map((type) => ({
+          label: type.label,
+          value: type.id,
+        })),
+        { label: 'Blank file', value: 'blank' },
+      ]
+    : legacyTemplates,
+)
+
+const createType = computed(
+  () => pageTypes.find((type) => type.id === createTemplate.value) ?? null,
+)
+
+const createValues = computed<TemplateValues>(() => ({
+  title: createTitle.value.trim() || 'Untitled',
+  slug: slugifyTitle(createTitle.value) || 'untitled',
+  today: new Date().toISOString().slice(0, 10),
+  type: createTemplate.value,
+}))
 
 const suggestedPath = computed(() => {
-  const slug = slugify(createTitle.value) || 'untitled'
+  const starter = createType.value
+    ? starterDocument(createType.value, createValues.value)
+    : null
+  if (starter) return starter.path
+  const slug = createValues.value.slug
   if (createTemplate.value === 'blog') return `blog/${slug}.md`
   if (createTemplate.value === 'data') return `data/${slug}.json`
   if (createTemplate.value === 'blank') return `${slug}.md`
@@ -546,14 +579,19 @@ watch(suggestedPath, (value) => {
 function openCreate() {
   createTitle.value = ''
   createPathTouched.value = false
-  createTemplate.value = 'page'
+  createTemplate.value = templateOptions.value[0]?.value ?? 'blank'
   createPath.value = suggestedPath.value
   createOpen.value = true
 }
 
 function templateContent(): string {
-  const title = createTitle.value.trim() || 'Untitled'
-  const date = new Date().toISOString().slice(0, 10)
+  const starter = createType.value
+    ? starterDocument(createType.value, createValues.value)
+    : null
+  if (starter) return starter.content
+
+  const title = createValues.value.title
+  const date = createValues.value.today
   switch (createTemplate.value) {
     case 'blog':
       return `---\ntitle: ${JSON.stringify(title)}\ndescription: ''\ndate: ${date}\ncategories: []\ndraft: true\n---\n\n# ${title}\n\n`
@@ -665,24 +703,39 @@ function restoreRevision(revision: string, commit: string) {
 
 /* ------------------------------- publishing ------------------------------- */
 
-/** `true` draft, `false` published, `null` without a frontmatter draft key. */
+/**
+ * The frontmatter key the publishing toggle reads; `null` hides it. A document
+ * with no page type uses the default key.
+ */
+const draftKey = computed(() =>
+  activeType.value ? (activeType.value.draftField ?? null) : 'draft',
+)
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** `true` draft, `false` published, `null` when this type has no toggle. */
 const isDraft = computed<boolean | null>(() => {
-  if (!selectedPath.value || !/\.(?:md|mdx)$/i.test(selectedPath.value)) return null
+  const key = draftKey.value
+  if (!key || !selectedPath.value || !/\.(?:md|mdx)$/i.test(selectedPath.value)) return null
   const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content.value)
   if (!match) return null
-  const draft = /^draft:\s*(?:true|false)\s*$/m.exec(match[1] ?? '')
-  return draft ? /true/.test(draft[0]) : false
+  const found = new RegExp(`^${escapeRegExp(key)}:\\s*(?:true|false)\\s*$`, 'm').exec(match[1] ?? '')
+  return found ? /true/.test(found[0]) : false
 })
 
 function toggleDraft() {
-  if (isDraft.value === null) return
+  const key = draftKey.value
+  if (!key || isDraft.value === null) return
   const next = !isDraft.value
   const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content.value)
   if (!match) return
   const yaml = match[1] ?? ''
-  const updated = /^draft:.*$/m.test(yaml)
-    ? yaml.replace(/^draft:.*$/m, `draft: ${next}`)
-    : `${yaml.trimEnd()}\ndraft: ${next}`
+  const pattern = new RegExp(`^${escapeRegExp(key)}:.*$`, 'm')
+  const updated = pattern.test(yaml)
+    ? yaml.replace(pattern, `${key}: ${next}`)
+    : `${yaml.trimEnd()}\n${key}: ${next}`
   content.value = `---\n${updated}\n---${content.value.slice(match[0].length)}`
 }
 
@@ -1235,7 +1288,10 @@ async function logout() {
                 :path="selectedPath"
                 :collection="schema?.collection ?? null"
                 :schema="schema?.fields ?? {}"
+                :fields="activeType?.fields"
+                :layout="activeType?.layout"
                 @update:content="(value: string) => (content = value)"
+                @pick-media="pickImage"
               />
             </div>
 
@@ -1261,7 +1317,7 @@ async function logout() {
           <UFormField label="File path" name="path" hint=".md .mdx .json .yml .yaml" required>
             <UInput v-model="createPath" placeholder="pages/my-new-page.md" autocomplete="off" class="w-full" @input="createPathTouched = true" />
           </UFormField>
-          <p class="text-xs text-muted">Templates add starter frontmatter; a blog post starts as a draft.</p>
+          <p class="text-xs text-muted">Templates add starter content; the path is a suggestion you can edit.</p>
         </form>
       </template>
       <template #footer>

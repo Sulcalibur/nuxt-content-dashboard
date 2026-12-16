@@ -30,6 +30,10 @@ import {
 } from './palette-discovery'
 import { tailwindSourcePlugin } from './tailwind-source'
 import type { PaletteComponentOption } from './runtime/app/utils/palette'
+import {
+  resolvePageTypes,
+  type PageTypeOptions,
+} from './runtime/app/utils/page-types'
 
 export type {
   MediaDestination,
@@ -38,6 +42,16 @@ export type {
   MediaS3Destination,
 } from './runtime/server/utils/media-config'
 export type { PaletteComponentOption } from './runtime/app/utils/palette'
+export type {
+  PageFieldOptions,
+  PageFieldType,
+  PageTypeCreateOptions,
+  PageTypeFrontmatterValue,
+  PageTypeLayoutTab,
+  PageTypeOptions,
+  ResolvedPageField,
+  ResolvedPageType,
+} from './runtime/app/utils/page-types'
 
 export interface ModuleOptions {
   /**
@@ -87,6 +101,11 @@ export interface ModuleOptions {
    * `components/content/` directory are found automatically.
    */
   components: PaletteComponentOption[]
+  /**
+   * Page types: per-type editing forms, layout and create templates. Without
+   * them every document uses the generic form derived from its collection.
+   */
+  types: Record<string, PageTypeOptions>
 }
 
 export interface PreviewOptions {
@@ -298,6 +317,7 @@ export default defineNuxtModule<ModuleOptions>({
     // Resolved in setup, like media.destinations: an array default would be
     // concatenated with the user's entries instead of replaced.
     components: [],
+    types: {},
   },
   async setup(options, nuxt) {
     const logger = useLogger('nuxt-content-dashboard')
@@ -306,6 +326,20 @@ export default defineNuxtModule<ModuleOptions>({
     const adminPath = normalizeAdminPath(options.adminPath)
     const contentDir = resolve(nuxt.options.rootDir, options.contentDir)
     const media = resolveMediaOptions(options.media, nuxt.options.rootDir)
+    const pageTypes = resolvePageTypes(options.types)
+
+    // A media field can only point at a destination the host configured.
+    const destinationIds = new Set(media.destinations.map((destination) => destination.id))
+    for (const type of pageTypes) {
+      for (const field of Object.values(type.fields)) {
+        if (field.type !== 'media' || !field.destination) continue
+        if (!destinationIds.has(field.destination)) {
+          throw new Error(
+            `contentDashboard.types.${type.id}.fields.${field.key}: media destination "${field.destination}" is not configured in contentDashboard.media.destinations.`,
+          )
+        }
+      }
+    }
 
     // Components in `components/content/` are the ones Nuxt Content makes
     // available to Markdown. They are read here, at build time, the same
@@ -346,6 +380,7 @@ export default defineNuxtModule<ModuleOptions>({
       gitPush: options.gitPush,
       preview: { wrapperClass: options.preview.wrapperClass },
       palette,
+      types: pageTypes,
     }
 
     // Private: never exposed to the client. contentDir and the media

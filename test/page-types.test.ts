@@ -1,0 +1,408 @@
+import { describe, expect, it } from 'vitest'
+import { pageTypes as playgroundTypes } from '../playground/page-types'
+import {
+  fillTemplate,
+  globToRegExp,
+  humanizeKey,
+  matchPageType,
+  normalizeDocumentPath,
+  resolvePageTypes,
+  slugifyTitle,
+  starterDocument,
+  withoutEmpty,
+  type PageTypeOptions,
+  type TemplateValues,
+} from '../src/runtime/app/utils/page-types'
+
+const values: TemplateValues = {
+  title: 'Hello world',
+  slug: 'hello-world',
+  today: '2026-12-16',
+  type: 'blog-post',
+}
+
+describe('page type field labels', () => {
+  it('humanises keys with dashes and underscores', () => {
+    expect(humanizeKey('cover_image')).toBe('Cover image')
+    expect(humanizeKey('post-type')).toBe('Post type')
+    expect(humanizeKey('title')).toBe('Title')
+  })
+
+  it('slugifies a title', () => {
+    expect(slugifyTitle('  Hello, World! ')).toBe('hello-world')
+    expect(slugifyTitle('---')).toBe('')
+  })
+})
+
+describe('page type matching', () => {
+  it('keeps * inside one segment and lets ** cross them', () => {
+    expect(globToRegExp('blog/**/*.md').test('blog/a.md')).toBe(true)
+    expect(globToRegExp('blog/**/*.md').test('blog/2024/a.md')).toBe(true)
+    expect(globToRegExp('blog/*.md').test('blog/2024/a.md')).toBe(false)
+    expect(globToRegExp('blog/*.md').test('blog/a.txt')).toBe(false)
+    expect(globToRegExp('blog/?.md').test('blog/a.md')).toBe(true)
+    expect(globToRegExp('blog/?.md').test('blog/ab.md')).toBe(false)
+  })
+
+  it('normalises separators and leading slashes', () => {
+    expect(normalizeDocumentPath('blog\\a.md')).toBe('blog/a.md')
+    expect(globToRegExp('./blog/*.md').test('blog/a.md')).toBe(true)
+  })
+
+  it('takes the first matching type and falls back to null', () => {
+    const types = resolvePageTypes({
+      posts: { match: ['blog/**'] },
+      everything: { match: ['**'] },
+    })
+    expect(matchPageType('blog/a.md', types)?.id).toBe('posts')
+    expect(matchPageType('photos/a.md', types)?.id).toBe('everything')
+    expect(matchPageType('blog/a.md', [])).toBeNull()
+    expect(matchPageType('', types)).toBeNull()
+  })
+})
+
+describe('resolving page types', () => {
+  it('fills defaults', () => {
+    const [type] = resolvePageTypes({
+      'blog-post': {
+        fields: { title: {}, draft: { type: 'toggle' } },
+      },
+    })
+    expect(type).toMatchObject({
+      id: 'blog-post',
+      label: 'Blog post',
+      icon: 'i-lucide-file-text',
+      draftField: 'draft',
+      match: [],
+    })
+    // Optional data is left out, never null (see "runtime config" below).
+    expect(type).not.toHaveProperty('create')
+    expect(type?.fields.title).toEqual({ key: 'title', type: 'text', label: 'Title', required: false })
+    expect(type?.layout).toEqual([{ label: 'Fields', fields: ['title', 'draft'] }])
+  })
+
+  it('rejects an invalid id', () => {
+    expect(() => resolvePageTypes({ '-bad': {} })).toThrow(/not a valid id/)
+  })
+
+  it('rejects an unknown field type and a select without options', () => {
+    expect(() =>
+      resolvePageTypes({
+        page: { fields: { title: { type: 'colour' as never } } },
+      }),
+    ).toThrow(/unknown field type/)
+    expect(() =>
+      resolvePageTypes({ page: { fields: { category: { type: 'select' } } } }),
+    ).toThrow(/needs options/)
+  })
+
+  it('normalises select options', () => {
+    const [list] = resolvePageTypes({
+      page: { fields: { category: { type: 'select', options: ['a', 'b'] } } },
+    })
+    expect(list?.fields.category?.options).toEqual([
+      { label: 'a', value: 'a' },
+      { label: 'b', value: 'b' },
+    ])
+    const [map] = resolvePageTypes({
+      page: {
+        fields: { category: { type: 'select', options: { a: 'First', b: 'Second' } } },
+      },
+    })
+    expect(map?.fields.category?.options).toEqual([
+      { label: 'First', value: 'a' },
+      { label: 'Second', value: 'b' },
+    ])
+  })
+
+  it('checks layout references and keeps unlisted fields', () => {
+    const [type] = resolvePageTypes({
+      page: {
+        fields: { title: {}, date: {}, tags: {} },
+        layout: [{ label: 'Main', fields: ['title'] }],
+      },
+    })
+    expect(type?.layout).toEqual([
+      { label: 'Main', fields: ['title'] },
+      { label: 'Other fields', fields: ['date', 'tags'] },
+    ])
+
+    expect(() =>
+      resolvePageTypes({
+        page: { fields: { title: {} }, layout: [{ label: 'Main', fields: ['nope'] }] },
+      }),
+    ).toThrow(/not a field of this type/)
+
+    expect(() =>
+      resolvePageTypes({
+        page: {
+          fields: { title: {} },
+          layout: [
+            { label: 'One', fields: ['title'] },
+            { label: 'Two', fields: ['title'] },
+          ],
+        },
+      }),
+    ).toThrow(/listed more than once/)
+  })
+
+  it('rejects create paths outside the content directory', () => {
+    for (const path of ['/blog/a.md', '../a.md', 'blog/../a.md', 'blog//a.md']) {
+      expect(() =>
+        resolvePageTypes({ page: { create: { path } } }),
+      ).toThrow(/relative file path/)
+    }
+  })
+
+  it('derives match globs from the create path when match is omitted', () => {
+    const [type] = resolvePageTypes({
+      post: { create: { path: 'blog/{slug}.md' } },
+    })
+    expect(type?.match).toEqual(['blog/**'])
+    const [root] = resolvePageTypes({ post: { create: { path: '{slug}.md' } } })
+    expect(root?.match).toEqual(['**'])
+  })
+
+  it('hides the toggle with draftField: false', () => {
+    const [type] = resolvePageTypes({ settings: { draftField: false } })
+    expect(type).not.toHaveProperty('draftField')
+    const [custom] = resolvePageTypes({ page: { draftField: 'unlisted' } })
+    expect(custom?.draftField).toBe('unlisted')
+  })
+
+  it('rejects nested values in create frontmatter', () => {
+    expect(() =>
+      resolvePageTypes({
+        page: { create: { path: 'a.md', frontmatter: { meta: { nested: true } as never } } },
+      }),
+    ).toThrow(/is not a string, number, boolean/)
+    expect(() =>
+      resolvePageTypes({
+        page: { create: { path: 'a.md', frontmatter: { rows: [{ a: 1 }] as never } } },
+      }),
+    ).toThrow(/is not a string, number, boolean/)
+  })
+})
+
+describe('runtime config transport', () => {
+  it('withoutEmpty drops null and undefined at any depth and keeps empty values', () => {
+    expect(
+      withoutEmpty({
+        a: null,
+        b: undefined,
+        c: false,
+        d: 0,
+        e: '',
+        list: [{ gone: null, kept: 'x' }, null],
+      }),
+    ).toEqual({ c: false, d: 0, e: '', list: [{ kept: 'x' }, null] })
+  })
+  // Nuxt rewrites every `null` and `undefined` property of the runtime config
+  // to `""` before it reaches the app (`provideFallbackValues` in
+  // `@nuxt/schema`). Replayed here on the resolver's output.
+  function nuxtNormalises(value: unknown): void {
+    const object = value as Record<string, unknown>
+    for (const key in object) {
+      if (object[key] === undefined || object[key] === null) object[key] = ''
+      else if (typeof object[key] === 'object') nuxtNormalises(object[key])
+    }
+  }
+
+  const sample = () =>
+    resolvePageTypes({
+      post: {
+        match: ['blog/**/*.md'],
+        draftField: false,
+        create: {
+          path: 'blog/{slug}.md',
+          frontmatter: { title: '{title}', draft: true },
+          body: '# {title}',
+        },
+        fields: {
+          title: { required: true, help: 'The headline' },
+          category: { type: 'select', options: ['a'] },
+          cover: { type: 'media' },
+        },
+        layout: [{ label: 'Main', fields: ['title'] }],
+      },
+      note: { label: 'Note', fields: { body: { type: 'textarea' } } },
+      data: {
+        create: {
+          path: 'data/{slug}.json',
+          content: '{ "title": "{title}" }',
+          frontmatter: { ignored: true },
+        },
+      },
+    })
+
+  it('has no null or undefined anywhere', () => {
+    const empties: string[] = []
+    const visit = (value: unknown, at: string) => {
+      if (value === null || value === undefined) empties.push(at)
+      else if (typeof value === 'object') {
+        for (const [key, item] of Object.entries(value)) visit(item, `${at}.${key}`)
+      }
+    }
+    visit(sample(), 'types')
+    expect(empties).toEqual([])
+  })
+
+  it('is unchanged by Nuxt’s normalisation and a JSON round trip', () => {
+    // The replay reproduces the failure: a null does become an empty string.
+    const broken = { create: null }
+    nuxtNormalises(broken)
+    expect(broken).toEqual({ create: '' })
+
+    const types = JSON.parse(JSON.stringify(sample()))
+    nuxtNormalises(types)
+    expect(types).toEqual(sample())
+
+    const [post, note, data] = types
+    expect(post).not.toHaveProperty('draftField')
+    expect(post.create).not.toHaveProperty('content')
+    expect(note).not.toHaveProperty('create')
+    expect(data?.create).toHaveProperty('content')
+  })
+
+  it('resolves the same from options that Nuxt has already normalised', () => {
+    // Module options go through the same rewrite before `setup` sees them.
+    const config: Record<string, PageTypeOptions> = {
+      post: {
+        match: ['blog/**/*.md'],
+        draftField: false,
+        create: { path: 'blog/{slug}.md', frontmatter: { title: '{title}', tags: [] } },
+        fields: {
+          title: { required: true, help: null as never },
+          cover: { type: 'media' as const },
+        },
+        layout: [{ label: 'Main', fields: ['title'] }],
+      },
+      page: { fields: { body: { type: 'textarea' as const } } },
+    }
+    const normalised = JSON.parse(JSON.stringify(config))
+    nuxtNormalises(normalised)
+
+    expect(resolvePageTypes(normalised)).toEqual(resolvePageTypes(config))
+  })
+})
+
+describe('starter documents', () => {
+  it('fills templates and writes frontmatter for Markdown', () => {
+    const [type] = resolvePageTypes({
+      post: {
+        create: {
+          path: 'blog/{slug}.md',
+          frontmatter: { title: '{title}', date: '{today}', draft: true },
+          body: '# {title}\n',
+        },
+      },
+    })
+    if (!type) throw new Error('type missing')
+    expect(starterDocument(type, values)).toEqual({
+      path: 'blog/hello-world.md',
+      content: '---\ntitle: Hello world\ndate: 2026-12-16\ndraft: true\n---\n# Hello world\n',
+    })
+  })
+
+  it('quotes frontmatter values that YAML needs quoted', () => {
+    const [type] = resolvePageTypes({
+      post: {
+        create: {
+          path: 'blog/{slug}.md',
+          frontmatter: { title: 'A: B' },
+        },
+      },
+    })
+    if (!type) throw new Error('type missing')
+    expect(starterDocument(type, values)?.content).toBe('---\ntitle: "A: B"\n---\n')
+  })
+
+  it('writes JSON and YAML data files from frontmatter', () => {
+    const [json] = resolvePageTypes({
+      data: { create: { path: 'landing/{slug}.json', frontmatter: { title: '{title}' } } },
+    })
+    if (!json) throw new Error('type missing')
+    expect(starterDocument(json, values)?.content).toBe('{\n  "title": "Hello world"\n}\n')
+
+    const [yaml] = resolvePageTypes({
+      data: { create: { path: 'landing/{slug}.yml', frontmatter: { title: '{title}' } } },
+    })
+    if (!yaml) throw new Error('type missing')
+    expect(starterDocument(yaml, values)?.content).toBe('title: Hello world\n')
+  })
+
+  it('lets a full content template replace frontmatter and body', () => {
+    const [type] = resolvePageTypes({
+      data: {
+        create: {
+          path: 'landing/{slug}.json',
+          content: '{\n  "name": "{title}"\n}\n',
+          frontmatter: { ignored: true },
+        },
+      },
+    })
+    if (!type) throw new Error('type missing')
+    expect(starterDocument(type, values)?.content).toBe('{\n  "name": "Hello world"\n}\n')
+  })
+
+  it('returns null without a create template', () => {
+    const [type] = resolvePageTypes({ page: {} })
+    if (!type) throw new Error('type missing')
+    expect(starterDocument(type, values)).toBeNull()
+  })
+
+  it('writes lists in the create frontmatter, with their variables filled', () => {
+    const [type] = resolvePageTypes({
+      post: {
+        create: {
+          path: 'blog/{slug}.md',
+          frontmatter: { categories: ['{type}'], tags: [], draft: true, count: 3 },
+        },
+      },
+    })
+    if (!type) throw new Error('type missing')
+    expect(starterDocument(type, values)?.content).toBe(
+      '---\ncategories:\n  - blog-post\ntags: []\ndraft: true\ncount: 3\n---\n',
+    )
+  })
+
+  it('fills placeholders and leaves unknown ones alone', () => {
+    expect(fillTemplate('{type}/{slug}-{unknown}', values)).toBe('blog-post/hello-world-{unknown}')
+  })
+})
+
+describe('the playground’s page types', () => {
+  // The demo's configuration is the documented example, so it has to resolve.
+  // Its options are normalised the way Nuxt does before the module sees them.
+  const types = (() => {
+    const normalised = JSON.parse(JSON.stringify(playgroundTypes))
+    for (const object of Object.values(normalised) as Record<string, unknown>[]) {
+      for (const key in object) {
+        if (object[key] === undefined || object[key] === null) object[key] = ''
+      }
+    }
+    return resolvePageTypes(normalised)
+  })()
+
+  it('resolve into one blog post type', () => {
+    expect(types.map((type) => type.id)).toEqual(['blog-post'])
+    expect(types.map((type) => type.label)).toEqual(['Blog post'])
+  })
+
+  it('match the demo’s documents by folder', () => {
+    expect(matchPageType('blog/welcome.md', types)?.id).toBe('blog-post')
+    expect(matchPageType('blog/2026/second-post.md', types)?.id).toBe('blog-post')
+    // A document outside the blog folder gets the generic form.
+    expect(matchPageType('about.md', types)).toBeNull()
+  })
+
+  it('offer a create template', () => {
+    const [post] = types
+    if (!post?.create) throw new Error('create missing')
+    const starter = starterDocument(post, values)
+    expect(starter?.path).toBe('blog/hello-world.md')
+    expect(starter?.content).toBe(
+      '---\ntitle: Hello world\ndescription: ""\ndate: 2026-12-16\ndraft: true\ncategories: []\ntags: []\n---\n# Hello world\n',
+    )
+  })
+})

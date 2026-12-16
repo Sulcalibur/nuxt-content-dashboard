@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { parse, stringify } from 'yaml'
+import { parseDocument } from 'yaml'
+import {
+  humanizeKey,
+  type PageFieldType,
+  type ResolvedPageField,
+} from '../utils/page-types'
 
 interface Props {
   /** The whole document, frontmatter included. */
@@ -13,18 +18,19 @@ interface Props {
   collection?: string | null
   /** Field types indexed for that collection. */
   schema?: Record<string, string>
-}
-
-type FieldKind = 'string' | 'number' | 'boolean' | 'list' | 'json'
-
-interface Field {
-  key: string
-  kind: FieldKind
-  value: string | number | boolean
+  /** Blueprint fields of the document's page type. */
+  fields?: Record<string, ResolvedPageField>
+  /** Tabs of the page type's form. */
+  layout?: Array<{ label: string, fields: string[] }>
 }
 
 const props = defineProps<Props>()
-const emit = defineEmits<{ 'update:content': [value: string] }>()
+const emit = defineEmits<{
+  'update:content': [value: string]
+  'pick-media': [set: (url: string, name: string) => void]
+}>()
+
+type YamlDocument = ReturnType<typeof parseDocument>
 
 /** Splits `---` delimited YAML from the body, like the server does. */
 function split(source: string): { data: string | null, body: string } {
@@ -35,71 +41,75 @@ function split(source: string): { data: string | null, body: string } {
 
 function join(data: string, body: string): string {
   const rest = body.startsWith('\n') ? body.slice(1) : body
-  return `---\n${data}\n---\n${rest}`
+  return data ? `---\n${data}\n---\n${rest}` : `---\n---\n${rest}`
 }
 
 const source = computed(() => split(props.content))
-const fields = ref<Field[]>([])
+const document = ref<YamlDocument | null>(null)
+/** The frontmatter as plain values, refreshed after every change. */
+const entries = ref<Record<string, unknown>>({})
+/** Text being typed, before it is written to the YAML. */
+const drafts = ref<Record<string, string>>({})
+const problems = ref<Record<string, string>>({})
 const newKey = ref('')
 
-function toFields(data: string | null): Field[] {
-  if (data === null) return []
-  const parsed: unknown = parse(data) ?? {}
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return []
-  return Object.entries(parsed as Record<string, unknown>).map(([key, value]) => {
-    if (typeof value === 'boolean') return { key, kind: 'boolean', value }
-    if (typeof value === 'number') return { key, kind: 'number', value }
-    if (Array.isArray(value)) return { key, kind: 'list', value: value.join(', ') }
-    if (value !== null && typeof value === 'object') {
-      return { key, kind: 'json', value: JSON.stringify(value, null, 2) }
-    }
-    return { key, kind: 'string', value: value === null ? '' : String(value) }
-  })
+function refreshEntries() {
+  const value = document.value?.toJS() as unknown
+  entries.value =
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {}
 }
 
 watch(
   [() => props.path, () => props.version],
   () => {
-    fields.value = toFields(source.value.data)
+    const data = source.value.data
+    document.value = data === null ? null : parseDocument(data)
+    drafts.value = {}
+    problems.value = {}
+    refreshEntries()
   },
   { immediate: true },
 )
 
-function fieldValue(field: Field): unknown {
-  switch (field.kind) {
-    case 'boolean':
-      return Boolean(field.value)
-    case 'number':
-      return Number(field.value)
-    case 'list':
-      return String(field.value)
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean)
-    case 'json':
-      try {
-        return JSON.parse(String(field.value))
-      } catch {
-        return String(field.value)
-      }
-    default:
-      return String(field.value)
+const hasBlueprint = computed(() => Object.keys(props.fields ?? {}).length > 0)
+
+/** Blueprint fields grouped in tabs; every field appears exactly once. */
+const tabs = computed(() => {
+  const fields = props.fields ?? {}
+  const layout = props.layout?.length
+    ? props.layout
+    : [{ label: 'Fields', fields: Object.keys(fields) }]
+  const listed = new Set(layout.flatMap((tab) => tab.fields))
+  const rest = Object.keys(fields).filter((key) => !listed.has(key))
+  return rest.length
+    ? [...layout, { label: 'More fields', fields: rest }]
+    : layout
+})
+
+/** Frontmatter keys the page type does not describe. */
+const extraKeys = computed(() =>
+  Object.keys(entries.value).filter((key) => !props.fields?.[key]),
+)
+
+function has(key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(entries.value, key)
+}
+
+function widgetFor(key: string): PageFieldType {
+  const blueprint = props.fields?.[key]
+  if (blueprint) return blueprint.type
+  const value = entries.value[key]
+  if (typeof value === 'boolean') return 'toggle'
+  if (typeof value === 'number') return 'number'
+  if (Array.isArray(value)) {
+    return value.every((item) => typeof item === 'string') ? 'tags' : 'json'
   }
-}
-
-function apply() {
-  const data = stringify(Object.fromEntries(fields.value.map((field) => [field.key, fieldValue(field)]))).trimEnd()
-  emit('update:content', join(data, source.value.body))
-}
-
-function setValue(field: Field, value: string | number | boolean) {
-  field.value = value
-}
-
-function kindFor(key: string): FieldKind {
+  if (value !== null && typeof value === 'object') return 'json'
   switch (props.schema?.[key]) {
     case 'boolean':
-      return 'boolean'
+      return 'toggle'
     case 'json':
       return 'json'
     case 'integer':
@@ -107,84 +117,314 @@ function kindFor(key: string): FieldKind {
     case 'float':
       return 'number'
     default:
-      return 'string'
+      return 'text'
+  }
+}
+
+function fieldLabel(key: string): string {
+  return props.fields?.[key]?.label ?? humanizeKey(key)
+}
+
+function fieldHelp(key: string): string | undefined {
+  return props.fields?.[key]?.help
+}
+
+function fieldPlaceholder(key: string): string {
+  const blueprint = props.fields?.[key]
+  if (blueprint?.placeholder) return blueprint.placeholder
+  return widgetFor(key) === 'tags' ? 'one, two, three' : ''
+}
+
+function fieldOptions(key: string): Array<{ label: string, value: string }> {
+  return props.fields?.[key]?.options ?? []
+}
+
+function fieldRequired(key: string): boolean {
+  return props.fields?.[key]?.required ?? false
+}
+
+function displayValue(key: string): string {
+  const value = entries.value[key]
+  if (value === null || value === undefined) return ''
+  if (Array.isArray(value)) return value.map(String).join(', ')
+  if (typeof value === 'object') return JSON.stringify(value, null, 2)
+  return String(value)
+}
+
+function draftOf(key: string): string {
+  return drafts.value[key] ?? displayValue(key)
+}
+
+function setDraft(key: string, value: string) {
+  drafts.value = { ...drafts.value, [key]: value }
+  if (problems.value[key]) {
+    problems.value = { ...problems.value, [key]: '' }
+  }
+}
+
+function ensureDocument(): YamlDocument {
+  if (!document.value) document.value = parseDocument('')
+  return document.value
+}
+
+function apply() {
+  const data = document.value?.toString({ lineWidth: 0 }).trimEnd() ?? ''
+  emit('update:content', join(data, source.value.body))
+}
+
+function afterChange() {
+  refreshEntries()
+  apply()
+}
+
+function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const { [key]: _removed, ...rest } = record
+  return rest
+}
+
+/** Writes one value; empty values are removed instead of stored. */
+function writeField(key: string, value: unknown) {
+  const doc = ensureDocument()
+  const empty =
+    value === '' ||
+    value === null ||
+    value === undefined ||
+    (Array.isArray(value) && !value.length)
+  if (empty) doc.deleteIn([key])
+  else doc.setIn([key], value)
+  drafts.value = withoutKey(drafts.value, key)
+  afterChange()
+}
+
+function removeField(key: string) {
+  document.value?.deleteIn([key])
+  drafts.value = withoutKey(drafts.value, key)
+  afterChange()
+}
+
+function commitField(key: string, type: PageFieldType) {
+  const raw = drafts.value[key]
+  if (raw === undefined) return
+  if (type === 'number') {
+    if (raw.trim() === '' || Number.isNaN(Number(raw))) {
+      writeField(key, '')
+      return
+    }
+    writeField(key, Number(raw))
+    return
+  }
+  if (type === 'tags') {
+    writeField(
+      key,
+      raw
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean),
+    )
+    return
+  }
+  if (type === 'json') {
+    if (raw.trim() === '') {
+      writeField(key, '')
+      return
+    }
+    try {
+      writeField(key, JSON.parse(raw))
+    } catch {
+      problems.value = { ...problems.value, [key]: 'Not valid JSON' }
+    }
+    return
+  }
+  writeField(key, raw)
+}
+
+function tagValues(key: string): string[] {
+  const value = entries.value[key]
+  return Array.isArray(value) ? value.map(String) : []
+}
+
+function onTags(key: string, value: unknown) {
+  writeField(key, Array.isArray(value) ? value.map(String) : [])
+}
+
+function pickMedia(key: string) {
+  emit('pick-media', (url: string) => writeField(key, url))
+}
+
+function defaultFor(key: string): unknown {
+  switch (widgetFor(key)) {
+    case 'toggle':
+      return false
+    case 'number':
+      return 0
+    case 'tags':
+      return []
+    case 'json':
+      return {}
+    default:
+      return ''
   }
 }
 
 function addField() {
   const key = newKey.value.trim()
-  if (!key || fields.value.some((field) => field.key === key)) return
-  fields.value.push({ key, kind: kindFor(key), value: kindFor(key) === 'boolean' ? false : '' })
+  if (!key || props.fields?.[key] || has(key)) return
+  ensureDocument().setIn([key], defaultFor(key))
   newKey.value = ''
-  apply()
-}
-
-function removeField(index: number) {
-  fields.value.splice(index, 1)
-  apply()
+  afterChange()
 }
 
 function initFrontmatter() {
-  fields.value = [{ key: 'title', kind: 'string', value: '' }]
+  document.value = parseDocument('')
+  if (!hasBlueprint.value) document.value.setIn(['title'], '')
+  refreshEntries()
   apply()
 }
 </script>
 
 <template>
-  <div class="space-y-4 p-5">
+  <div class="space-y-5 p-5">
     <p v-if="collection" class="flex items-center gap-1.5 font-mono text-[10px] tracking-wider text-dimmed uppercase">
       <UIcon name="i-lucide-database" class="size-3" aria-hidden="true" />
       Collection: {{ collection }}
       <span v-if="Object.keys(schema ?? {}).length">· {{ Object.keys(schema ?? {}).length }} indexed fields</span>
     </p>
-    <div v-if="source.data === null" class="flex flex-col items-start gap-2">
+
+    <div v-if="!document && !hasBlueprint" class="flex flex-col items-start gap-2">
       <p class="text-sm text-muted">This document has no frontmatter.</p>
       <UButton icon="i-lucide-plus" label="Add frontmatter" size="sm" variant="outline" color="neutral" @click="initFrontmatter" />
     </div>
 
     <template v-else>
-      <div v-for="(field, index) in fields" :key="field.key" class="flex items-start gap-2">
-        <div class="min-w-0 flex-1">
-          <UFormField :label="field.key">
+      <section v-for="tab in tabs" :key="tab.label" class="space-y-3">
+        <p class="font-mono text-[10px] tracking-wider text-dimmed uppercase">{{ tab.label }}</p>
+        <div class="grid gap-4 sm:grid-cols-2">
+          <UFormField
+            v-for="key in tab.fields"
+            :key="key"
+            :label="fieldLabel(key)"
+            :help="fieldHelp(key)"
+            :required="fieldRequired(key)"
+            :error="problems[key]"
+            :class="widgetFor(key) === 'text' || widgetFor(key) === 'date' || widgetFor(key) === 'toggle' || widgetFor(key) === 'select' ? '' : 'sm:col-span-2'"
+          >
             <USwitch
-              v-if="field.kind === 'boolean'"
-              :model-value="Boolean(field.value)"
-              @update:model-value="(value: boolean) => { setValue(field, value); apply() }"
+              v-if="widgetFor(key) === 'toggle'"
+              :model-value="Boolean(entries[key])"
+              @update:model-value="(value: boolean) => writeField(key, value)"
+            />
+            <USelect
+              v-else-if="widgetFor(key) === 'select'"
+              :model-value="String(entries[key] ?? '')"
+              :items="fieldOptions(key)"
+              placeholder="Choose…"
+              class="w-full"
+              @update:model-value="(value: string) => writeField(key, value)"
+            />
+            <UInputTags
+              v-else-if="widgetFor(key) === 'tags'"
+              :model-value="tagValues(key)"
+              placeholder="Add a tag"
+              class="w-full"
+              @update:model-value="(value: unknown) => onTags(key, value)"
+            />
+            <div v-else-if="widgetFor(key) === 'media'" class="flex gap-2">
+              <UInput
+                :model-value="draftOf(key)"
+                placeholder="/uploads/image.png"
+                class="w-full"
+                @update:model-value="(value: string | number) => setDraft(key, String(value))"
+                @change="commitField(key, 'text')"
+              />
+              <UButton icon="i-lucide-image" color="neutral" variant="outline" aria-label="Choose from the media library" @click="pickMedia(key)" />
+            </div>
+            <UTextarea
+              v-else-if="widgetFor(key) === 'textarea' || widgetFor(key) === 'json'"
+              :model-value="draftOf(key)"
+              :rows="widgetFor(key) === 'json' ? 3 : 4"
+              :class="widgetFor(key) === 'json' ? 'w-full font-mono text-xs' : 'w-full'"
+              @update:model-value="(value: string) => setDraft(key, value)"
+              @change="commitField(key, widgetFor(key))"
             />
             <UInput
-              v-else-if="field.kind === 'number'"
-              :model-value="Number(field.value)"
+              v-else-if="widgetFor(key) === 'number'"
+              :model-value="draftOf(key)"
               type="number"
               class="w-full"
-              @update:model-value="(value: string | number) => setValue(field, Number(value))"
-              @change="apply"
-            />
-            <UTextarea
-              v-else-if="field.kind === 'json'"
-              :model-value="String(field.value)"
-              :rows="3"
-              class="w-full font-mono text-xs"
-              @update:model-value="(value: string) => setValue(field, value)"
-              @change="apply"
+              @update:model-value="(value: string | number) => setDraft(key, String(value))"
+              @change="commitField(key, 'number')"
             />
             <UInput
               v-else
-              :model-value="String(field.value)"
+              :model-value="draftOf(key)"
+              :type="widgetFor(key) === 'date' ? 'date' : 'text'"
+              :placeholder="fieldPlaceholder(key)"
               class="w-full"
-              :placeholder="field.kind === 'list' ? 'one, two, three' : ''"
-              @update:model-value="(value: string | number) => setValue(field, String(value))"
-              @change="apply"
+              @update:model-value="(value: string | number) => setDraft(key, String(value))"
+              @change="commitField(key, widgetFor(key))"
             />
           </UFormField>
         </div>
-        <UButton icon="i-lucide-x" color="neutral" variant="ghost" size="sm" class="mt-6" :aria-label="`Remove ${field.key}`" @click="removeField(index)" />
-      </div>
+      </section>
+
+      <section v-if="extraKeys.length" class="space-y-3 border-t border-default pt-4">
+        <p class="font-mono text-[10px] tracking-wider text-dimmed uppercase">Other frontmatter</p>
+        <div class="grid gap-4 sm:grid-cols-2">
+          <UFormField
+            v-for="key in extraKeys"
+            :key="key"
+            :label="fieldLabel(key)"
+            :error="problems[key]"
+            :class="widgetFor(key) === 'text' || widgetFor(key) === 'date' || widgetFor(key) === 'toggle' ? '' : 'sm:col-span-2'"
+          >
+            <div class="flex items-start gap-2">
+              <div class="min-w-0 flex-1">
+                <USwitch
+                  v-if="widgetFor(key) === 'toggle'"
+                  :model-value="Boolean(entries[key])"
+                  @update:model-value="(value: boolean) => writeField(key, value)"
+                />
+                <UInputTags
+                  v-else-if="widgetFor(key) === 'tags'"
+                  :model-value="tagValues(key)"
+                  class="w-full"
+                  @update:model-value="(value: unknown) => onTags(key, value)"
+                />
+                <UTextarea
+                  v-else-if="widgetFor(key) === 'json'"
+                  :model-value="draftOf(key)"
+                  :rows="3"
+                  class="w-full font-mono text-xs"
+                  @update:model-value="(value: string) => setDraft(key, value)"
+                  @change="commitField(key, 'json')"
+                />
+                <UInput
+                  v-else-if="widgetFor(key) === 'number'"
+                  :model-value="draftOf(key)"
+                  type="number"
+                  class="w-full"
+                  @update:model-value="(value: string | number) => setDraft(key, String(value))"
+                  @change="commitField(key, 'number')"
+                />
+                <UInput
+                  v-else
+                  :model-value="draftOf(key)"
+                  class="w-full"
+                  @update:model-value="(value: string | number) => setDraft(key, String(value))"
+                  @change="commitField(key, 'text')"
+                />
+              </div>
+              <UButton icon="i-lucide-x" color="neutral" variant="ghost" size="sm" :aria-label="`Remove ${key}`" @click="removeField(key)" />
+            </div>
+          </UFormField>
+        </div>
+      </section>
 
       <div class="flex items-center gap-2 border-t border-default pt-4">
         <UInput v-model="newKey" placeholder="new field" size="sm" class="w-48" @keydown.enter="addField" />
         <UButton icon="i-lucide-plus" label="Add field" size="sm" color="neutral" variant="outline" :disabled="!newKey.trim()" @click="addField" />
       </div>
-      <p class="text-xs text-muted">Lists are comma separated. Changes update the file content immediately; save the document to commit them.</p>
+      <p class="text-xs text-muted">Changes update the file content immediately; save the document to commit them.</p>
     </template>
   </div>
 </template>

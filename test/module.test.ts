@@ -54,6 +54,7 @@ const defaults: ModuleOptions = {
   media: { destinations: [], maxSize: 10 * 1024 * 1024, svg: 'block' },
   preview: { wrapperClass: 'prose' },
   components: [],
+  types: {},
 }
 
 // `getMeta`/`getOptions` are optional on the NuxtModule type but always
@@ -128,6 +129,7 @@ describe('nuxt-content-dashboard module', () => {
       gitPush: true,
       preview: { wrapperClass: 'prose' },
       palette: [],
+      types: [],
     })
     expect(nuxt.options.runtimeConfig.contentDashboard).toMatchObject({
       adminPath: '/cms',
@@ -288,6 +290,62 @@ describe('nuxt-content-dashboard module', () => {
         },
       ],
     })
+  })
+
+  it('puts resolved page types in public runtime config', async () => {
+    const nuxt = createNuxt()
+
+    await runModule(
+      {
+        types: {
+          post: {
+            match: ['blog/**/*.md'],
+            create: {
+              path: 'blog/{slug}.md',
+              frontmatter: { title: '{title}' },
+            },
+            fields: {
+              title: { required: true },
+              cover: { type: 'media' },
+            },
+            layout: [{ label: 'Main', fields: ['title'] }],
+          },
+        },
+      },
+      nuxt,
+    )
+
+    expect(nuxt.options.runtimeConfig.public.contentDashboard).toMatchObject({
+      types: [
+        {
+          id: 'post',
+          label: 'Post',
+          match: ['blog/**/*.md'],
+          draftField: 'draft',
+          fields: {
+            title: { type: 'text', required: true },
+            cover: { type: 'media' },
+          },
+          layout: [
+            { label: 'Main', fields: ['title'] },
+            { label: 'Other fields', fields: ['cover'] },
+          ],
+        },
+      ],
+    })
+  })
+
+  it('rejects a media field pointing at an unknown destination', async () => {
+    await expect(
+      runModule(
+        {
+          types: {
+            post: { fields: { cover: { type: 'media', destination: 'nope' } } },
+          },
+        },
+        createNuxt(),
+      ),
+    ).rejects.toThrow(/media destination "nope"/)
   })
 
   it('registers every API handler', async () => {

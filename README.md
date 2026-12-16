@@ -42,7 +42,7 @@ accounts, roles or database migrations.
 | **Document tree** | Browse, filter and search every document under your content directory. Create, rename and delete files. |
 | **Split editor** | Markdown on the left, the rendered page on the right, with a draggable divider. |
 | **Site-style preview** | Rendered with your own `ContentRenderer`, so components, prose styles and `{{ $doc.x }}` bindings all work. |
-| **Frontmatter form** | A typed form for each document's frontmatter, read from your Nuxt Content schema. Draft/published toggle included. |
+| **Frontmatter form** | A typed form for each document's frontmatter: fields, tabs and widgets come from your [page types](#page-types), or from your Nuxt Content schema when no type matches. Draft/published toggle included. |
 | **Insert palette** | `/` or **Insert** opens a searchable palette of Markdown snippets and your `components/content/` components, with a form for their props. |
 | **Changes diff** | See exactly what you are about to commit before you save. |
 | **Git history** | Every revision of a file, with one-click restore. |
@@ -193,6 +193,7 @@ node .output/server/index.mjs
 | `media.svg` | `block` | Whether SVG files may be uploaded (`allow` to accept them) |
 | `preview.wrapperClass` | `prose` | Class on the element that wraps the site-style preview. See [Preview](#preview) |
 | `components` | `[]` | Extra palette entries for components the dashboard cannot discover. See [Components](#components) |
+| `types` | `{}` | Page types (blueprints): fields, layout and create templates per kind of document. See [Page types](#page-types) |
 
 ## Environment variables
 
@@ -353,6 +354,112 @@ destinations are not checked.
 
 The prop and slot reading is deliberately light. Anything it cannot read is
 simply not offered; the block can still be inserted and edited by hand.
+
+## Page types
+
+A **page type** describes one kind of document: which files belong to it
+(`match`), which fields the Frontmatter tab shows and how they are grouped
+(`fields`, `layout`), what a new document of that kind starts as (`create`),
+and which frontmatter key the Draft/Published toggle reads (`draftField`).
+
+```ts
+// nuxt.config.ts — the playground ships an example in `playground/page-types.ts`
+const pageTypes = {
+  'blog-post': {
+    label: 'Blog post',
+    icon: 'i-lucide-newspaper',
+    match: ['blog/**/*.md'],
+    create: {
+      path: 'blog/{slug}.md',
+      frontmatter: { title: '{title}', date: '{today}', draft: true, tags: [] },
+      body: '# {title}\n',
+    },
+    fields: {
+      title: { required: true },
+      description: { type: 'textarea' },
+      date: { type: 'date' },
+      cover: { type: 'media' },
+      tags: { type: 'tags' },
+      draft: { type: 'toggle' },
+    },
+    layout: [
+      { label: 'Post', fields: ['title', 'description', 'date', 'cover'] },
+      { label: 'Organise', fields: ['tags', 'draft'] },
+    ],
+  },
+  category: {
+    label: 'Category',
+    icon: 'i-lucide-tag',
+    match: ['categories/*.json'],
+    create: {
+      path: 'categories/{slug}.json',
+      content: '{\n  "name": "{title}",\n  "slug": "{slug}"\n}\n',
+    },
+    fields: { name: { required: true }, slug: {} },
+  },
+}
+
+export default defineNuxtConfig({
+  contentDashboard: {
+    types: pageTypes,
+  },
+})
+```
+
+Types are written in `nuxt.config.ts` (or a file it imports), so they are
+type-checked and versioned with the app. They are not edited from the
+dashboard.
+
+**Which type a document has.** `match` is a list of globs relative to
+`contentDir` (`*` and `?` stay inside one folder, `**` crosses folders). The
+first type in configuration order whose glob matches the document path wins.
+When `match` is left out, a type matches the folder its `create.path` writes
+to (`blog/{slug}.md` matches `blog/**`). A document no type matches keeps the
+generic form driven by its Nuxt Content collection schema.
+
+**Fields.** Each key of `fields` is a frontmatter key. An empty object `{}`
+means a plain text field; the other options are:
+
+| Field type | Renders as | Notes |
+|---|---|---|
+| `text` (default) | single-line input | |
+| `textarea` | multi-line input | |
+| `number` | number input | |
+| `toggle` | switch | |
+| `select` | select | needs `options`: a list of values or an object of value → label |
+| `tags` | tag input | stored as a list of strings |
+| `date` | date input | stored as a string |
+| `media` | URL input + media library button | `destination` names a configured media destination; the default is the first one |
+| `json` | monospace textarea | parsed as JSON before it is written |
+
+Every field also takes `label`, `help`, `placeholder` and `required`. Clearing
+a field removes the key from the frontmatter rather than writing an empty
+value. Frontmatter keys that no field describes are kept and edited under
+**Other frontmatter**; they are never dropped. The YAML is edited as a
+document, so comments and key order survive.
+
+`layout` is the tabs of the form, in order. Fields not listed go into a final
+**More fields** tab, so nothing is hidden.
+
+**Creating documents.** The **New** dialog lists the types with a `create`
+option. The file path is filled from `create.path`, where `{title}`,
+`{slug}` (the title as a slug), `{today}` (YYYY-MM-DD) and `{type}` (the type
+id) are replaced. For Markdown files `frontmatter` is written as YAML (string
+values, including inside lists, get the same variables) followed by `body`.
+For JSON and YAML files `frontmatter` becomes the file, or `content` — a full
+file template — replaces both. Without any `create` option, the New dialog
+falls back to the four built-in templates (page, blog post, data file, blank
+file).
+
+**Draft toggle.** `draftField` names the frontmatter key the Draft/Published
+toggle reads and writes; it defaults to `draft`. `draftField: false` hides the
+toggle for that type (use it for JSON files or pages without drafts).
+
+**Mistakes fail at startup** with a message naming the type and key: an
+unknown field type, a `select` without options, a layout that names a field
+that does not exist or lists it twice, a `create.path` outside `contentDir`
+or one with `..`, a nested object in create frontmatter, or a `media` field
+pointing at a media destination that is not configured.
 
 ## API
 
