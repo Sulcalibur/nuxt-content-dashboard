@@ -27,6 +27,8 @@ const props = defineProps<{
   components: PaletteComponent[]
   /** All content document paths, used to offer internal site pages in link props. */
   documents?: string[]
+  /** Current document frontmatter field keys, offered as inline `$doc` bindings. */
+  frontmatterKeys?: string[]
   /** False for documents that are not Markdown. */
   enabled: boolean
   /** True while the media library is open for one of this palette's fields. */
@@ -83,6 +85,31 @@ const snippets = computed(() =>
       `${snippet.label} ${snippet.description}`.toLowerCase().includes(needle.value),
   ),
 )
+
+const filteredBindings = computed(() => {
+  const keys = props.frontmatterKeys ?? []
+  if (!needle.value) return keys
+  return keys.filter((key) =>
+    `${key} $doc.${key} field frontmatter`.toLowerCase().includes(needle.value),
+  )
+})
+
+function isInlineEntry(entry: PaletteComponent): boolean {
+  return !entry.hasDefaultSlot && !entry.slots.length
+}
+
+function slotCount(entry: PaletteComponent): number {
+  return entry.slots.length + (entry.hasDefaultSlot ? 1 : 0)
+}
+
+function componentPrefix(entry: PaletteComponent): string {
+  return isInlineEntry(entry) ? ':' : '::'
+}
+
+function bindingSnippet(key: string): { text: string; caret: number } {
+  const text = `{{ $doc.${key} }}`
+  return { text, caret: text.length }
+}
 
 const internalPages = computed(() => internalRoutesFromDocuments(props.documents ?? []))
 
@@ -157,8 +184,8 @@ function onLinkKeydown(event: KeyboardEvent, propName: string) {
 }
 
 function choose(entry: PaletteComponent) {
-  // Nothing to ask: insert the block straight away.
-  if (!entry.props.length && !entry.slots.length) {
+  // Nothing to ask: insert the snippet straight away.
+  if (!entry.props.length && !slotCount(entry)) {
     insertText(componentBlock(entry, {}, {}))
     return
   }
@@ -174,7 +201,10 @@ function choose(entry: PaletteComponent) {
       prop.type === 'boolean' ? false : (prop.options?.[0] ?? ''),
     ]),
   )
-  slotValues.value = Object.fromEntries(entry.slots.map((slot) => [slot, '']))
+  slotValues.value = {
+    ...(entry.hasDefaultSlot ? { default: '' } : {}),
+    ...Object.fromEntries(entry.slots.map((slot) => [slot, ''])),
+  }
 }
 
 function insert(entry: PaletteComponent) {
@@ -204,10 +234,14 @@ function dragComponent(event: DragEvent, entry: PaletteComponent) {
   // the editor opens this palette on that component when it is dropped.
   startDrag(
     event,
-    entry.props.length || entry.slots.length
+    entry.props.length || slotCount(entry)
       ? { kind: 'component', name: entry.name }
       : { kind: 'insert', ...componentBlock(entry, {}, {}) },
   )
+}
+
+function dragBinding(event: DragEvent, key: string) {
+  startDrag(event, { kind: 'insert', ...bindingSnippet(key) })
 }
 
 function dragSnippet(event: DragEvent, snippet: PaletteSnippet) {
@@ -219,7 +253,9 @@ function dragSnippet(event: DragEvent, snippet: PaletteSnippet) {
   )
 }
 
-const totalItems = computed(() => components.value.length + snippets.value.length)
+const totalItems = computed(
+  () => components.value.length + snippets.value.length + filteredBindings.value.length,
+)
 
 function moveSelection(delta: number) {
   if (!totalItems.value || selected.value) return
@@ -237,9 +273,18 @@ function confirmSelection(): boolean {
     }
     return false
   }
-  const snippet = snippets.value[index - components.value.length]
-  if (snippet) {
-    insertSnippet(snippet)
+  const snippetIndex = index - components.value.length
+  if (snippetIndex < snippets.value.length) {
+    const snippet = snippets.value[snippetIndex]
+    if (snippet) {
+      insertSnippet(snippet)
+      return true
+    }
+    return false
+  }
+  const bindingKey = filteredBindings.value[snippetIndex - snippets.value.length]
+  if (bindingKey) {
+    insertText(bindingSnippet(bindingKey))
     return true
   }
   return false
@@ -283,11 +328,11 @@ defineExpose({
               aria-label="Back to the list"
               @click="selected = null"
             />
-            <span class="font-mono text-xs">::{{ selected.name }}</span>
+            <span class="font-mono text-xs">{{ componentPrefix(selected) }}{{ selected.name }}</span>
           </div>
           <div class="mb-2.5 overflow-hidden rounded-lg border border-default bg-default">
             <div class="flex items-center justify-between border-b border-default bg-elevated/40 px-2.5 py-1">
-              <span class="font-mono text-[10px] tracking-wider text-dimmed uppercase">Live preview</span>
+              <span class="text-xs font-medium text-muted">Live preview</span>
             </div>
             <div class="pointer-events-none max-h-40 overflow-auto">
               <AdminPreviewMdc :content="previewMarkdown" mode="site" wrapper-class="!p-3 [&>*]:!my-0" />
@@ -455,6 +500,14 @@ defineExpose({
                 class="w-full"
               />
             </UFormField>
+            <UFormField v-if="selected.hasDefaultSlot" label="Content" hint="Default slot">
+              <UTextarea
+                v-model="slotValues.default"
+                :rows="3"
+                placeholder="Markdown content…"
+                class="w-full"
+              />
+            </UFormField>
             <UFormField v-for="slot of selected.slots" :key="slot" :label="`#${slot}`">
               <UTextarea v-model="slotValues[slot]" :rows="2" class="w-full" />
             </UFormField>
@@ -486,12 +539,12 @@ defineExpose({
             Type <span class="rounded bg-elevated px-1 py-0.5 font-mono text-[10px]">//</span> in the editor, drag a block, or click to insert.
           </p>
           <div class="max-h-[50dvh] overflow-auto">
-            <p v-if="!components.length && !snippets.length" class="px-2 py-4 text-sm text-muted">
+            <p v-if="!components.length && !snippets.length && !filteredBindings.length" class="px-2 py-4 text-sm text-muted">
               Nothing matches “{{ query }}”.
             </p>
 
             <template v-if="components.length">
-              <p class="px-2 py-1 font-mono text-[10px] tracking-wider text-dimmed uppercase">
+              <p class="px-2 py-1 text-xs font-medium text-muted">
                 Components
               </p>
               <button
@@ -509,10 +562,11 @@ defineExpose({
                 <UIcon name="i-lucide-box" class="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden="true" />
                 <span class="min-w-0 flex-1">
                   <span class="block truncate text-sm">{{ entry.label }}</span>
-                  <span class="block truncate font-mono text-[10px] text-dimmed">
-                    ::{{ entry.name }}
-                    <template v-if="entry.props.length"> · {{ entry.props.length }} props</template>
-                    <template v-if="entry.slots.length"> · {{ entry.slots.length }} slots</template>
+                  <span class="flex items-center gap-2 text-[11px] text-dimmed">
+                    <span class="truncate font-mono">{{ componentPrefix(entry) }}{{ entry.name }}</span>
+                    <span v-if="entry.props.length" class="shrink-0 tabular-nums">{{ entry.props.length }} {{ entry.props.length === 1 ? 'prop' : 'props' }}</span>
+                    <span v-if="slotCount(entry)" class="shrink-0 tabular-nums">{{ slotCount(entry) }} {{ slotCount(entry) === 1 ? 'slot' : 'slots' }}</span>
+                    <span v-else class="shrink-0">inline</span>
                   </span>
                 </span>
                 <UIcon name="i-lucide-grip-vertical" class="mt-0.5 size-3.5 shrink-0 text-dimmed opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true" />
@@ -520,7 +574,7 @@ defineExpose({
             </template>
 
             <template v-if="snippets.length">
-              <p class="mt-1 px-2 py-1 font-mono text-[10px] tracking-wider text-dimmed uppercase">
+              <p class="mt-1 px-2 py-1 text-xs font-medium text-muted">
                 Markdown
               </p>
               <button
@@ -541,6 +595,28 @@ defineExpose({
                   <span class="block truncate text-[11px] text-muted">{{ snippet.description }}</span>
                 </span>
                 <UIcon name="i-lucide-grip-vertical" class="mt-0.5 size-3.5 shrink-0 text-dimmed opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true" />
+              </button>
+            </template>
+
+            <template v-if="filteredBindings.length">
+              <p class="mt-1 px-2 py-1 text-xs font-medium text-muted">
+                Document fields
+              </p>
+              <button
+                v-for="(key, index) of filteredBindings"
+                :key="key"
+                type="button"
+                draggable="true"
+                class="group flex w-full cursor-grab items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-elevated active:cursor-grabbing"
+                :class="components.length + snippets.length + index === activeIndex ? 'bg-elevated text-highlighted' : ''"
+                title="Drag into the editor, or click to bind"
+                @click="insertText(bindingSnippet(key))"
+                @mouseenter="activeIndex = components.length + snippets.length + index"
+                @dragstart="dragBinding($event, key)"
+              >
+                <UIcon name="i-lucide-braces" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+                <span class="min-w-0 flex-1 truncate font-mono text-xs">{{ bindingSnippet(key).text }}</span>
+                <UIcon name="i-lucide-grip-vertical" class="size-3.5 shrink-0 text-dimmed opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true" />
               </button>
             </template>
           </div>

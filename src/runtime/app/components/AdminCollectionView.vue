@@ -164,7 +164,7 @@ function fileName(path: string): string {
             :src="item.image"
             :alt="displayTitle(item)"
             loading="lazy"
-            class="size-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+            class="size-full object-cover"
           >
           <span v-else class="flex size-full items-center justify-center text-dimmed">
             <UIcon :name="folderType?.icon ?? 'i-lucide-file-text'" class="size-8" aria-hidden="true" />

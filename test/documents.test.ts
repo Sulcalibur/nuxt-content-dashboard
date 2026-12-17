@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -7,6 +7,7 @@ import {
   findMediaReferences,
   listContentDocumentMetas,
   listContentDocuments,
+  replaceMediaReferences,
   searchContentDocuments,
 } from '../src/runtime/server/utils/documents'
 import {
@@ -146,5 +147,18 @@ describe('git history', () => {
     )
     const refs = await findMediaReferences(root, ['/uploads/photos/test.png', 'photos/test.png'])
     expect(refs).toEqual(['blog/hello.md'])
+  })
+
+  it('replaces media URLs across matching documents and returns updated paths', async () => {
+    const root = contentDir()
+    writeFileSync(
+      join(root, 'blog', 'hello.md'),
+      '---\ncover: /uploads/old.png\n---\n\n![Photo](/uploads/old.png)\n',
+    )
+    const updated = await replaceMediaReferences(root, '/uploads/old.png', '/uploads/blog/old.png')
+    expect(updated).toEqual(['blog/hello.md'])
+    expect(readFileSync(join(root, 'blog', 'hello.md'), 'utf8')).toBe(
+      '---\ncover: /uploads/blog/old.png\n---\n\n![Photo](/uploads/blog/old.png)\n',
+    )
   })
 })

@@ -14,17 +14,21 @@ truth, and every save is a Git commit.
 
 ## What you get
 
-- **Studio view** (the default): a writing canvas with a Markdown toolbar,
-  component chips, the page type's fields in the sidebar, and a **Blocks**
-  gallery of your site components and Markdown blocks. Click a block to insert
-  it or drag it into the editor.
+- **Studio view** (the default): a writing canvas with 3 selectable widths
+  (**Standard**, **Wide**, **Full**), a Markdown toolbar, component chips,
+  the page type's fields in the sidebar, and a **Blocks** gallery of your site
+  components, Markdown blocks, and inline `$doc` frontmatter bindings. Click
+  a block to insert it or drag it into the editor.
 - Four editor layouts per page type: **editorial** (2/3 writing + 1/3
   sidebar), **media** (hero image + details), **form** (tabbed fields, good for
   JSON and data pages) and **split** (source + preview). The layout button
   opens the Layout editor to change fields, widgets, widths, tabs and sections;
-  changes are saved in the browser and can be copied as blueprint JSON.
-- Folder collection view: a filterable table for articles and data, or a card
-  grid for image-heavy types, with New, Open, Duplicate and Delete.
+  changes are saved in the browser and can be copied as blueprint JSON. Page
+  types and layouts can also be auto-discovered from your content folders and
+  Nuxt `layouts/`.
+- Root-level documents (`/slug.md`), folder creation, and a folder collection
+  view: a filterable table for articles and data, or a card grid for image-heavy
+  types, with New, Open, Duplicate and Delete.
 - **Split** and **Preview** tabs: preview as formatted Markdown, rendered with
   your own `ContentRenderer` and components (**Site style**), or the live saved
   page in an iframe.
@@ -35,10 +39,12 @@ truth, and every save is a Git commit.
 - Saves write the file, commit only that file with Git, push when the branch
   has an upstream, then optionally call a deploy hook.
 - Diff against disk before saving, and per-file Git history with restore.
-- Media library with thumbnails, a filter and folders. Uploads go to a local
-  folder or an S3-compatible bucket (Cloudflare R2, Amazon S3). Page types
-  placed in the sidebar overview get a Media storage tab for changing the
-  default destination and R2/S3 settings from the dashboard.
+- Dedicated **Media library** workspace (plus an insert picker) with
+  thumbnails, a filter, folder creation/renaming/deletion, drag-and-drop
+  uploading and moving files between folders, and document usage tracking.
+  Uploads go to a local folder or an S3-compatible bucket (Cloudflare R2,
+  Amazon S3). Page types placed in the sidebar overview get a Media storage tab
+  for changing the default destination and R2/S3 settings from the dashboard.
 - Internal link and image checks.
 - Dark mode.
 
@@ -55,9 +61,11 @@ You need a Nuxt 4 app and `@nuxt/ui`. `@nuxt/content` is optional, but most of
 the useful bits (schema-driven forms, the site-style preview) need it.
 
 ```bash
-pnpm add nuxt-content-dashboard
+pnpm add github:Sulcalibur/nuxt-content-dashboard
 npx nuxi module add ui
 ```
+
+Once published to npm, you can also install via `pnpm add nuxt-content-dashboard`.
 
 If you don't have Nuxt Content yet:
 
@@ -218,30 +226,33 @@ If your site uses `@nuxt/image`, add the destination's domain to
 
 ## Components
 
-The **Insert** button (or `/` at the start of a line) opens the palette. It
-lists every `.vue` file in your `components/content/` directory, with its props
-and named slots, plus Markdown snippets (heading, image, link, table, code
-block, quote, list, divider, frontmatter value, styled text).
+The **Insert** button (or `//` while typing in the editor) opens the palette.
+It recursively scans your `components/content/` directory (including nested
+folders), reading props, default `<slot />`, `<ContentSlot />` / `<MDCSlot />`,
+and named slots, plus Markdown snippets and `{{ $doc.<field> }}` bindings for
+the open document's frontmatter.
 
 Rows can be clicked or dragged into the editor:
 
-- Clicking inserts at the cursor, replacing a `/text` command if you typed one.
+- Clicking inserts at the cursor, replacing a `//text` command if you typed one.
 - Dragging inserts where the cursor was when the drag started. Snippets and
-  components with no props go in straight away. Components with props or slots
-  open their form and insert at that spot. The Image snippet opens the media
-  library.
+  components with no props or slots go in straight away. Components with props
+  or slots open their form (with a live preview) and insert at that spot. The
+  Image snippet opens the media library.
 - Dropping ordinary image files still uploads them, as does pasting an image.
 
 In the Studio view the **Blocks** tab is a visual gallery of your content
-components and Markdown blocks. When a page type sets `components`, the gallery
-only offers those components for that type.
+components, Markdown blocks, and **Document fields** (`$doc`). When a page type
+sets `components`, the gallery only offers those components for that type.
 
 ![The Blocks gallery](docs/screenshots/gallery-light.png)
 
 ![The Insert palette](docs/screenshots/insert-palette.png)
 
-Choosing a component with props or slots shows a small form and inserts a
-valid MDC block at the cursor:
+Choosing a component with a default slot or named slots opens a form and inserts
+a valid MDC block (`::name ... ::`). Slot-less components with simple props use
+inline MDC syntax (`:name{...}`), and `json` or multiline props use a YAML
+prop block (`--- ... ---`):
 
 ```mdc
 ::smoke-note{title="Hello" type="warning"}
@@ -333,7 +344,7 @@ field. The available types:
 | `toggle` | switch | |
 | `select` | select | needs `options`: a list, or an object of value → label |
 | `tags` | tag input | stored as a list of strings |
-| `date` | date input | stored as a string |
+| `date` | Nuxt UI calendar date picker | stored as a `YYYY-MM-DD` string |
 | `media` | URL input plus media library button | `destination` names a configured destination; defaults to the first |
 | `color` | colour field | stored as a string |
 | `json` | monospace textarea | parsed as JSON before writing |

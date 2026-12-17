@@ -31,7 +31,7 @@ const descLength = computed(() => props.description.trim().length)
     <UCollapsible v-model:open="open">
       <button
         type="button"
-        class="flex w-full cursor-pointer items-center justify-between gap-2 py-1 text-left font-mono text-[10px] tracking-wider text-dimmed uppercase transition-colors hover:text-muted"
+        class="flex w-full cursor-pointer items-center justify-between gap-2 py-1 text-left text-xs font-medium text-muted transition-colors hover:text-highlighted"
       >
         <span class="flex items-center gap-1.5">
           <UIcon name="i-lucide-globe" class="size-3" aria-hidden="true" />
@@ -56,7 +56,7 @@ const descLength = computed(() => props.description.trim().length)
             <p class="line-clamp-2 text-xs text-muted">
               {{ description.trim() || 'Add a description to control how this page appears in search results.' }}
             </p>
-            <div class="flex items-center gap-3 pt-1 font-mono text-[10px]">
+            <div class="flex items-center gap-3 pt-1 text-[11px] tabular-nums">
               <span :class="titleLength > 60 ? 'text-warning' : 'text-dimmed'">
                 Title {{ titleLength }}/60
               </span>
@@ -72,7 +72,7 @@ const descLength = computed(() => props.description.trim().length)
               <img :src="cover" alt="" class="size-full object-cover">
             </div>
             <div class="space-y-0.5 p-2.5">
-              <p class="truncate font-mono text-[10px] text-dimmed uppercase">{{ host }}</p>
+              <p class="truncate text-[11px] text-dimmed">{{ host }}</p>
               <p class="line-clamp-1 text-xs font-medium text-highlighted">
                 {{ title.trim() || 'Untitled page' }}
               </p>

@@ -60,9 +60,9 @@ const removed = computed(() => rows.value.filter((row) => row.kind === 'removed'
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <div class="flex items-center gap-4 border-b border-default px-4 py-2 font-mono text-[11px]">
-      <span class="text-success">+{{ added }}</span>
-      <span class="text-error">-{{ removed }}</span>
+    <div class="flex items-center gap-4 border-b border-default px-4 py-2 text-xs">
+      <span class="font-mono text-success tabular-nums">+{{ added }}</span>
+      <span class="font-mono text-error tabular-nums">-{{ removed }}</span>
       <span class="text-dimmed">against the version on disk</span>
     </div>
     <p v-if="added === 0 && removed === 0" class="p-6 text-sm text-muted">

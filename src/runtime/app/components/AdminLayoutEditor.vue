@@ -208,7 +208,7 @@ async function copyBlueprint() {
       <div class="space-y-6">
         <!-- 1. Visual layout preset picker -->
         <section class="space-y-2.5">
-          <h3 class="font-mono text-[10px] tracking-wider text-dimmed uppercase">
+          <h3 class="text-xs font-medium text-muted">
             Layout style
           </h3>
           <div class="grid grid-cols-2 gap-2.5">
@@ -285,10 +285,10 @@ async function copyBlueprint() {
         <!-- 2. Blueprint sections & fields -->
         <section class="space-y-4">
           <div class="flex items-center justify-between gap-2">
-            <h3 class="font-mono text-[10px] tracking-wider text-dimmed uppercase">
+            <h3 class="text-xs font-medium text-muted">
               Sections &amp; fields
             </h3>
-            <span class="font-mono text-[10px] text-dimmed">
+            <span class="text-xs text-dimmed tabular-nums">
               {{ Object.keys(pageType.fields).length }} fields
             </span>
           </div>
@@ -461,10 +461,10 @@ async function copyBlueprint() {
           <USeparator />
           <section class="space-y-2.5">
             <div class="flex items-center justify-between gap-2">
-              <h3 class="font-mono text-[10px] tracking-wider text-dimmed uppercase">
+              <h3 class="text-xs font-medium text-muted">
                 Available components
               </h3>
-              <span class="font-mono text-[10px] text-dimmed">
+              <span class="text-xs text-dimmed tabular-nums">
                 {{ pageType.components ? `${pageType.components.length} of ${availableComponents.length}` : 'All' }}
               </span>
             </div>

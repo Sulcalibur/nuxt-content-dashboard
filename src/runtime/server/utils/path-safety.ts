@@ -162,11 +162,7 @@ export function normalizeMediaPath(input: unknown): string {
   return normalizeSafePath(input, MEDIA_EXTENSIONS, 'media')
 }
 
-/**
- * Validates a client-supplied media folder path (e.g. `blog` or `2026/hero`),
- * rejecting traversal segments, absolute paths, and dot-prefixed segments.
- */
-export function normalizeMediaDirectory(input: unknown): string {
+function parseDirectorySegments(input: unknown): string[] {
   if (typeof input !== 'string' || input.length === 0) {
     throw new UnsafePathError('A folder name is required.')
   }
@@ -197,7 +193,38 @@ export function normalizeMediaDirectory(input: unknown): string {
   if (!segments.length) {
     throw new UnsafePathError('A folder name is required.')
   }
+  return segments
+}
+
+/**
+ * Validates and slugifies a client-supplied media folder path (e.g.
+ * `Naming Folder` → `naming-folder`, `Blog / 2026 Hero` → `blog/2026-hero`),
+ * rejecting traversal segments, absolute paths, and dot-prefixed segments.
+ */
+export function normalizeMediaDirectory(input: unknown): string {
+  const segments = parseDirectorySegments(input).map((segment) => {
+    const slug = segment
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036F]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 80)
+      .replace(/-+$/, '')
+    if (!slug) {
+      throw new UnsafePathError('Folder names must include letters or numbers.')
+    }
+    return slug
+  })
   return segments.join('/')
+}
+
+/**
+ * Validates an existing media folder path without altering spaces or casing,
+ * so legacy folders (e.g. `naming folder`) can still be renamed or deleted.
+ */
+export function normalizeExistingMediaDirectory(input: unknown): string {
+  return parseDirectorySegments(input).join('/')
 }
 
 /** Validates a media folder path inside `contentRoot`, including through symlinks. */
@@ -206,4 +233,12 @@ export function assertSafeMediaDirectory(
   input: unknown,
 ): string {
   return assertInsideRoot(contentRoot, normalizeMediaDirectory(input))
+}
+
+/** Validates an existing media folder path inside `contentRoot` without slugifying it. */
+export function assertSafeExistingMediaDirectory(
+  contentRoot: string,
+  input: unknown,
+): string {
+  return assertInsideRoot(contentRoot, normalizeExistingMediaDirectory(input))
 }

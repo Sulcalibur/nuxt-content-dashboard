@@ -133,6 +133,8 @@ export interface ContentMediaListing {
   /** Largest upload accepted, in bytes. */
   maxSize: number
   media: ContentMediaFile[]
+  /** Sorted relative folder paths inside the destination. */
+  directories: string[]
   truncated: boolean
 }
 
@@ -219,6 +221,40 @@ export function useContentDashboardApi() {
     listMedia: (destination?: string) =>
       $fetch<ContentMediaListing>(`${API_BASE}/media`, {
         query: destination ? { destination } : undefined,
+      }),
+    createMediaDirectory: (destination: string, directory: string) =>
+      $fetch<{ created: boolean; destination: string; directory: string }>(
+        `${API_BASE}/media/directories`,
+        { method: 'POST', body: { destination, directory } },
+      ),
+    renameMediaDirectory: (destination: string, from: string, to: string) =>
+      $fetch<{ renamed: boolean; destination: string; from: string; to: string }>(
+        `${API_BASE}/media/directories`,
+        { method: 'PATCH', body: { destination, from, to } },
+      ),
+    deleteMediaDirectory: (destination: string, directory: string) =>
+      $fetch<{ deleted: boolean; destination: string; directory: string }>(
+        `${API_BASE}/media/directories`,
+        { method: 'DELETE', query: { destination, directory } },
+      ),
+    moveMedia: (
+      destination: string,
+      path: string,
+      directory: string,
+      updateReferences = false,
+    ) =>
+      $fetch<
+        ContentDashboardSaveResult & {
+          moved: boolean
+          destination: string
+          from: string
+          path: string
+          url?: string
+          updatedDocuments?: string[]
+        }
+      >(`${API_BASE}/media/move`, {
+        method: 'POST',
+        body: { destination, path, directory, updateReferences },
       }),
     deleteMedia: (destination: string, path: string) =>
       $fetch(`${API_BASE}/media`, {

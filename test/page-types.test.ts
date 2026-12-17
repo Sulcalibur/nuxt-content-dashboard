@@ -6,6 +6,7 @@ import {
   globToRegExp,
   humanizeKey,
   matchPageType,
+  mergePageTypeOverride,
   normalizeDocumentPath,
   resolvePageTypes,
   serializePageTypeConfig,
@@ -425,5 +426,38 @@ describe('the playground’s page types', () => {
     expect(starter?.content).toBe(
       '---\ntitle: Hello world\ndescription: ""\ndate: 2026-12-16\ndraft: true\ncategories: []\ntags: []\n---\n# Hello world\n',
     )
+  })
+
+  it('merges newly added base fields into a saved Layout Studio override', () => {
+    const [base] = resolvePageTypes({
+      post: {
+        fields: {
+          title: { required: true },
+          postType: { type: 'select', options: ['normal', 'featured'] },
+          bgColor: { type: 'color' },
+        },
+        layout: [
+          { label: 'Post', fields: ['title'] },
+          { label: 'Appearance', fields: ['postType', 'bgColor'] },
+        ],
+      },
+    })
+    const [staleOverride] = resolvePageTypes({
+      post: {
+        editorLayout: 'form',
+        fields: { title: { label: 'Headline', required: true } },
+        layout: [{ label: 'Post', fields: ['title'] }],
+      },
+    })
+    if (!base || !staleOverride) throw new Error('types missing')
+    const merged = mergePageTypeOverride(base, staleOverride)
+    expect(merged.editorLayout).toBe('form')
+    expect(merged.fields.title?.label).toBe('Headline')
+    expect(merged.fields.postType?.type).toBe('select')
+    expect(merged.fields.bgColor?.type).toBe('color')
+    expect(merged.layout).toEqual([
+      { label: 'Post', fields: ['title'] },
+      { label: 'Appearance', fields: ['postType', 'bgColor'] },
+    ])
   })
 })

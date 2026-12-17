@@ -27,6 +27,8 @@ const props = defineProps<{
   components: PaletteComponent[]
   /** All content document paths, used to offer internal site pages in link props. */
   documents?: string[]
+  /** Current document frontmatter field keys, offered as inline `$doc` bindings. */
+  frontmatterKeys?: string[]
   /** Label of the active page type, shown in the filter badge when scoped. */
   pageTypeLabel?: string
   /** True when the page type filters components to a subset. */
@@ -93,6 +95,31 @@ const filteredSnippets = computed(() =>
   ),
 )
 
+const filteredBindings = computed(() => {
+  const keys = props.frontmatterKeys ?? []
+  if (!needle.value) return keys
+  return keys.filter((key) =>
+    `${key} $doc.${key} field frontmatter`.toLowerCase().includes(needle.value),
+  )
+})
+
+function isInlineEntry(entry: PaletteComponent): boolean {
+  return !entry.hasDefaultSlot && !entry.slots.length
+}
+
+function slotCount(entry: PaletteComponent): number {
+  return entry.slots.length + (entry.hasDefaultSlot ? 1 : 0)
+}
+
+function componentPrefix(entry: PaletteComponent): string {
+  return isInlineEntry(entry) ? ':' : '::'
+}
+
+function bindingSnippet(key: string): { text: string; caret: number } {
+  const text = `{{ $doc.${key} }}`
+  return { text, caret: text.length }
+}
+
 const missing = computed(
   () =>
     selected.value?.props.filter((prop) => {
@@ -146,7 +173,7 @@ function onLinkKeydown(event: KeyboardEvent, propName: string) {
 }
 
 function choose(entry: PaletteComponent) {
-  if (!entry.props.length && !entry.slots.length) {
+  if (!entry.props.length && !slotCount(entry)) {
     emit('insert', componentBlock(entry, {}, {}))
     return
   }
@@ -162,7 +189,10 @@ function choose(entry: PaletteComponent) {
       prop.type === 'boolean' ? false : (prop.options?.[0] ?? ''),
     ]),
   )
-  slotValues.value = Object.fromEntries(entry.slots.map((slot) => [slot, '']))
+  slotValues.value = {
+    ...(entry.hasDefaultSlot ? { default: '' } : {}),
+    ...Object.fromEntries(entry.slots.map((slot) => [slot, ''])),
+  }
 }
 
 function insertSelected() {
@@ -191,10 +221,14 @@ function startDrag(event: DragEvent, payload: DragPayload) {
 function dragComponent(event: DragEvent, entry: PaletteComponent) {
   startDrag(
     event,
-    entry.props.length || entry.slots.length
+    entry.props.length || slotCount(entry)
       ? { kind: 'component', name: entry.name }
       : { kind: 'insert', ...componentBlock(entry, {}, {}) },
   )
+}
+
+function dragBinding(event: DragEvent, key: string) {
+  startDrag(event, { kind: 'insert', ...bindingSnippet(key) })
 }
 
 function dragSnippet(event: DragEvent, snippet: PaletteSnippet) {
@@ -230,15 +264,15 @@ defineExpose({
         />
         <div class="min-w-0 flex-1">
           <p class="truncate text-sm font-medium text-highlighted">{{ selected.label }}</p>
-          <p class="truncate font-mono text-[10px] text-dimmed">::{{ selected.name }}</p>
+          <p class="truncate font-mono text-[10px] text-dimmed">{{ componentPrefix(selected) }}{{ selected.name }}</p>
         </div>
       </div>
 
       <!-- Live component preview -->
       <div class="overflow-hidden rounded-lg border border-default bg-default">
         <div class="flex items-center justify-between border-b border-default bg-elevated/40 px-2.5 py-1">
-          <span class="font-mono text-[10px] tracking-wider text-dimmed uppercase">Live preview</span>
-          <span class="font-mono text-[10px] text-dimmed">::{{ selected.name }}</span>
+          <span class="text-xs font-medium text-muted">Live preview</span>
+          <span class="font-mono text-[10px] text-dimmed">{{ componentPrefix(selected) }}{{ selected.name }}</span>
         </div>
         <div class="pointer-events-none max-h-48 overflow-auto">
           <AdminPreviewMdc :content="previewMarkdown" mode="site" wrapper-class="!p-3 [&>*]:!my-0" />
@@ -420,6 +454,15 @@ defineExpose({
           />
         </UFormField>
 
+        <UFormField v-if="selected.hasDefaultSlot" label="Content" hint="Default slot">
+          <UTextarea
+            v-model="slotValues.default"
+            :rows="3"
+            placeholder="Markdown content…"
+            class="w-full"
+          />
+        </UFormField>
+
         <UFormField v-for="slot of selected.slots" :key="slot" :label="`#${slot}`">
           <UTextarea v-model="slotValues[slot]" :rows="2" class="w-full" />
         </UFormField>
@@ -450,13 +493,13 @@ defineExpose({
       <!-- Nuxt Content Components -->
       <section class="space-y-2">
         <div class="flex items-center justify-between gap-2">
-          <p class="font-mono text-[10px] tracking-wider text-dimmed uppercase">
+          <p class="text-xs font-medium text-muted">
             Nuxt components
           </p>
           <button
             v-if="pageTypeLabel"
             type="button"
-            class="font-mono text-[10px] text-primary hover:underline"
+            class="text-xs whitespace-nowrap text-primary hover:underline"
             @click="emit('open-layout')"
           >
             {{ scoped ? `${pageTypeLabel} (${components.length})` : 'Customize' }}
@@ -479,13 +522,16 @@ defineExpose({
             </span>
             <span class="min-w-0 flex-1">
               <span class="block truncate text-xs font-medium text-highlighted">{{ entry.label }}</span>
-              <span class="block truncate font-mono text-[10px] text-dimmed">::{{ entry.name }}</span>
-              <span v-if="entry.props.length || entry.slots.length" class="mt-1 flex flex-wrap gap-1">
-                <span v-if="entry.props.length" class="rounded bg-elevated px-1.5 py-0.5 font-mono text-[9px] text-muted">
+              <span class="block truncate font-mono text-[10px] text-dimmed">{{ componentPrefix(entry) }}{{ entry.name }}</span>
+              <span class="mt-1 flex flex-wrap gap-1">
+                <span v-if="entry.props.length" class="rounded bg-elevated px-1.5 py-0.5 font-mono text-[9px] text-muted tabular-nums">
                   {{ entry.props.length }} {{ entry.props.length === 1 ? 'prop' : 'props' }}
                 </span>
-                <span v-if="entry.slots.length" class="rounded bg-elevated px-1.5 py-0.5 font-mono text-[9px] text-muted">
-                  {{ entry.slots.length }} {{ entry.slots.length === 1 ? 'slot' : 'slots' }}
+                <span v-if="slotCount(entry)" class="rounded bg-elevated px-1.5 py-0.5 font-mono text-[9px] text-muted tabular-nums">
+                  {{ slotCount(entry) }} {{ slotCount(entry) === 1 ? 'slot' : 'slots' }}
+                </span>
+                <span v-else class="rounded bg-elevated px-1.5 py-0.5 text-[10px] text-muted whitespace-nowrap">
+                  inline
                 </span>
               </span>
             </span>
@@ -499,7 +545,7 @@ defineExpose({
 
       <!-- Markdown blocks -->
       <section v-if="filteredSnippets.length" class="space-y-2 border-t border-default pt-3">
-        <p class="font-mono text-[10px] tracking-wider text-dimmed uppercase">
+        <p class="text-xs font-medium text-muted">
           Markdown blocks
         </p>
         <div class="grid grid-cols-2 gap-1.5">
@@ -515,6 +561,27 @@ defineExpose({
           >
             <UIcon :name="snippet.icon" class="size-3.5 shrink-0 text-muted group-hover:text-primary" aria-hidden="true" />
             <span class="truncate text-xs text-default">{{ snippet.label }}</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Document frontmatter bindings ($doc) -->
+      <section v-if="filteredBindings.length" class="space-y-2 border-t border-default pt-3">
+        <p class="text-xs font-medium text-muted">
+          Document fields
+        </p>
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-for="key in filteredBindings"
+            :key="key"
+            type="button"
+            draggable="true"
+            class="inline-flex cursor-grab items-center gap-1 rounded-md border border-default bg-default px-2 py-1 font-mono text-[11px] text-default whitespace-nowrap transition-colors hover:border-primary/50 hover:bg-elevated/40 active:cursor-grabbing"
+            title="Insert inline document binding"
+            @click="emit('insert', bindingSnippet(key))"
+            @dragstart="dragBinding($event, key)"
+          >
+            {{ bindingSnippet(key).text }}
           </button>
         </div>
       </section>

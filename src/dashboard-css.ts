@@ -24,5 +24,8 @@ export const dashboardCss = [
   'html.nuxt-content-dashboard-page { background-color: var(--ui-bg); color-scheme: light; }',
   'html.nuxt-content-dashboard-page.dark { color-scheme: dark; --ui-text-dimmed: oklch(0.66 0.042 257); }',
   'html.nuxt-content-dashboard-page body { background-color: var(--ui-bg); color: var(--ui-text); }',
+  'html.nuxt-content-dashboard-page, html.nuxt-content-dashboard-page body { overflow-x: clip; }',
+  'html.nuxt-content-dashboard-page ::selection { background: color-mix(in oklab, var(--ui-primary) 22%, transparent); color: var(--ui-text-highlighted); }',
+  'html.nuxt-content-dashboard-page input, html.nuxt-content-dashboard-page textarea { caret-color: var(--ui-primary); }',
   '.nuxt-content-dashboard-page devframes-dock-embedded { display: none !important; }',
 ].join('\n')

@@ -28,6 +28,11 @@ import {
   discoverContentComponents,
   mergePaletteComponents,
 } from './palette-discovery'
+import {
+  discoverLayouts,
+  discoverPageTypes,
+  mergeDiscoveredPageTypes,
+} from './page-type-discovery'
 import { tailwindSourcePlugin } from './tailwind-source'
 import { DASHBOARD_STYLESHEET, dashboardCss } from './dashboard-css'
 import type { PaletteComponentOption } from './runtime/app/utils/palette'
@@ -118,7 +123,7 @@ export interface PreviewOptions {
   wrapperClass: string
 }
 
-type ServerMethod = 'get' | 'post' | 'put' | 'delete'
+type ServerMethod = 'get' | 'post' | 'put' | 'patch' | 'delete'
 
 const DEFAULT_MEDIA_MAX_SIZE = 10 * 1024 * 1024
 
@@ -327,7 +332,14 @@ export default defineNuxtModule<ModuleOptions>({
     const adminPath = normalizeAdminPath(options.adminPath)
     const contentDir = resolve(nuxt.options.rootDir, options.contentDir)
     const media = resolveMediaOptions(options.media, nuxt.options.rootDir)
-    const pageTypes = resolvePageTypes(options.types)
+    const srcDirs = (nuxt.options._layers ?? [])
+      .map((layer) => layer.config.srcDir)
+      .filter((srcDir): srcDir is string => typeof srcDir === 'string')
+    const layouts = await discoverLayouts(srcDirs)
+    const discoveredTypes = await discoverPageTypes(srcDirs, contentDir, layouts)
+    const pageTypes = resolvePageTypes(
+      mergeDiscoveredPageTypes(discoveredTypes, options.types),
+    )
 
     // A media field can only point at a destination the host configured.
     const destinationIds = new Set(media.destinations.map((destination) => destination.id))
@@ -345,9 +357,6 @@ export default defineNuxtModule<ModuleOptions>({
     // Components in `components/content/` are the ones Nuxt Content makes
     // available to Markdown. They are read here, at build time, the same
     // moment Nuxt Content registers that directory.
-    const srcDirs = (nuxt.options._layers ?? [])
-      .map((layer) => layer.config.srcDir)
-      .filter((srcDir): srcDir is string => typeof srcDir === 'string')
     const palette = mergePaletteComponents(
       await discoverContentComponents(srcDirs),
       options.components,
@@ -381,6 +390,7 @@ export default defineNuxtModule<ModuleOptions>({
       gitPush: options.gitPush,
       preview: { wrapperClass: options.preview.wrapperClass },
       palette,
+      layouts,
       types: pageTypes,
     }
 
@@ -481,6 +491,10 @@ export default defineNuxtModule<ModuleOptions>({
     addApiHandler('/media/settings', 'get', 'media/settings.get')
     addApiHandler('/media/settings', 'put', 'media/settings.put')
     addApiHandler('/media/test', 'post', 'media/test.post')
+    addApiHandler('/media/directories', 'post', 'media/directories.post')
+    addApiHandler('/media/directories', 'patch', 'media/directories.patch')
+    addApiHandler('/media/directories', 'delete', 'media/directories.delete')
+    addApiHandler('/media/move', 'post', 'media/move.post')
     addApiHandler('/media/references', 'get', 'media/references.get')
     addApiHandler('/documents', 'get', 'documents/index.get')
     addApiHandler('/documents', 'post', 'documents/index.post')

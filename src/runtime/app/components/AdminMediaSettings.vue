@@ -169,7 +169,7 @@ async function save() {
       <!-- Default storage destination -->
       <section class="space-y-3">
         <div>
-          <h3 class="font-mono text-[10px] tracking-wider text-dimmed uppercase">
+          <h3 class="text-xs font-medium text-muted">
             Default storage
           </h3>
           <p class="mt-0.5 text-xs text-muted">

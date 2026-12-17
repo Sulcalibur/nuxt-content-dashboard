@@ -27,6 +27,7 @@
 .ncd-formatted :deep(h6) {
   font-weight: 600;
   line-height: 1.3;
+  text-wrap: balance;
 }
 
 .ncd-formatted :deep(h1) {
@@ -56,7 +57,7 @@
 }
 
 .ncd-formatted :deep(a) {
-  color: var(--ui-primary, #2563eb);
+  color: var(--ui-primary);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -81,15 +82,17 @@
 
 .ncd-formatted :deep(blockquote) {
   margin: 1em 0;
-  padding-inline-start: 1em;
-  border-inline-start: 3px solid var(--ui-border, #d4d4d8);
+  padding: 0.75em 1em;
+  border: 1px solid var(--ui-border);
+  border-radius: 0.375rem;
+  background: var(--ui-bg-elevated);
   opacity: 0.85;
 }
 
 .ncd-formatted :deep(code) {
   padding: 0.15em 0.35em;
   border-radius: 0.25rem;
-  background: var(--ui-bg-elevated, rgb(0 0 0 / 0.06));
+  background: var(--ui-bg-elevated);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.875em;
 }
@@ -99,7 +102,7 @@
   padding: 0.875rem 1rem;
   overflow-x: auto;
   border-radius: 0.5rem;
-  background: var(--ui-bg-elevated, rgb(0 0 0 / 0.06));
+  background: var(--ui-bg-elevated);
 }
 
 .ncd-formatted :deep(pre code) {
@@ -118,7 +121,7 @@
 .ncd-formatted :deep(hr) {
   margin: 1.5em 0;
   border: 0;
-  border-top: 1px solid var(--ui-border, #d4d4d8);
+  border-top: 1px solid var(--ui-border);
 }
 
 .ncd-formatted :deep(table) {
@@ -131,7 +134,7 @@
 .ncd-formatted :deep(th),
 .ncd-formatted :deep(td) {
   padding: 0.4em 0.6em;
-  border: 1px solid var(--ui-border, #d4d4d8);
+  border: 1px solid var(--ui-border);
   text-align: start;
 }
 </style>

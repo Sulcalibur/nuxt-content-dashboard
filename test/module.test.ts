@@ -129,6 +129,7 @@ describe('nuxt-content-dashboard module', () => {
       gitPush: true,
       preview: { wrapperClass: 'prose' },
       palette: [],
+      layouts: [],
       types: [],
     })
     expect(nuxt.options.runtimeConfig.contentDashboard).toMatchObject({
@@ -367,6 +368,10 @@ describe('nuxt-content-dashboard module', () => {
       'get /api/content-dashboard/media/settings',
       'put /api/content-dashboard/media/settings',
       'post /api/content-dashboard/media/test',
+      'post /api/content-dashboard/media/directories',
+      'patch /api/content-dashboard/media/directories',
+      'delete /api/content-dashboard/media/directories',
+      'post /api/content-dashboard/media/move',
       'get /api/content-dashboard/media/references',
       'get /api/content-dashboard/documents',
       'post /api/content-dashboard/documents',

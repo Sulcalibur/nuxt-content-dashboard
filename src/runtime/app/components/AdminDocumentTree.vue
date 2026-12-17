@@ -20,6 +20,8 @@ const props = defineProps<{
   meta?: ContentDocumentMeta[]
   selected: string | null
   selectedFolder?: string | null
+  /** True when the full-page Media library workspace is active. */
+  mediaActive?: boolean
   /** Page types, used to promote `sidebar: 'overview'` items out of folders. */
   types?: ResolvedPageType[]
   /** The list is still being fetched. */
@@ -31,6 +33,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   select: [path: string, line?: number]
   'select-folder': [folder: string]
+  'select-media': []
+  create: []
 }>()
 
 const api = useContentDashboardApi()
@@ -187,10 +191,20 @@ function extension(path: string): string {
   <nav aria-label="Content documents" class="min-w-0">
     <template v-if="!collapsed">
       <div class="flex items-center justify-between gap-2 px-1">
-        <h2 class="font-mono text-[11px] tracking-wider text-muted uppercase">
+        <h2 class="text-xs font-medium text-muted">
           Documents
-          <span class="ml-1 text-dimmed">{{ documents.length }}</span>
+          <span class="ml-1 text-dimmed tabular-nums">{{ documents.length }}</span>
         </h2>
+        <UTooltip text="New page or folder">
+          <UButton
+            icon="i-lucide-plus"
+            size="xs"
+            color="neutral"
+            variant="ghost"
+            aria-label="New page or folder"
+            @click="emit('create')"
+          />
+        </UTooltip>
       </div>
 
       <UInput
@@ -232,9 +246,9 @@ function extension(path: string): string {
       <p v-else-if="!documents.length" class="px-1 py-6 text-sm text-muted" :class="collapsed ? 'sr-only' : ''">No documents yet.</p>
       <p v-else-if="!visibleCount" class="px-1 py-6 text-sm text-muted">No files match “{{ filter }}”.</p>
 
-      <!-- Top-level Overview / Site settings section (not nested in a folder) -->
-      <section v-if="overviewItems.length" :class="collapsed ? 'mb-3 border-b border-default pb-2' : 'mb-5 border-b border-default pb-4'">
-        <p v-if="!collapsed" class="px-1 py-1 font-mono text-[10px] tracking-[0.15em] text-dimmed uppercase">
+      <!-- Top-level Overview (Site settings & Media library, never nested in a folder) -->
+      <section :class="collapsed ? 'mb-3 border-b border-default pb-2' : 'mb-5 border-b border-default pb-4'">
+        <p v-if="!collapsed" class="px-1 py-1 text-xs font-medium text-dimmed">
           Overview
         </p>
         <ul :class="collapsed ? 'space-y-1' : 'mt-1 space-y-px'">
@@ -243,27 +257,64 @@ function extension(path: string): string {
               <UButton
                 :icon="item.icon"
                 color="neutral"
-                :variant="item.path === selected ? 'soft' : 'ghost'"
+                :variant="item.path === selected && !mediaActive ? 'soft' : 'ghost'"
                 square
                 size="sm"
                 :aria-label="item.label"
-                :aria-current="item.path === selected ? 'true' : undefined"
+                :aria-current="item.path === selected && !mediaActive ? 'true' : undefined"
                 @click="emit('select', item.path)"
               />
             </UTooltip>
             <button
               v-else
               type="button"
-              class="group flex w-full items-center gap-2 rounded-md border-l-2 py-1.5 pr-2 pl-2.5 text-left transition-colors"
-              :class="item.path === selected
-                ? 'border-primary bg-elevated text-highlighted'
-                : 'border-transparent text-muted hover:border-muted hover:bg-elevated/60 hover:text-default'"
+              class="group flex w-full items-center gap-2 rounded-md py-1.5 px-2.5 text-left transition-colors"
+              :class="item.path === selected && !mediaActive
+                ? 'bg-elevated font-medium text-highlighted'
+                : 'text-muted hover:bg-elevated/60 hover:text-default'"
               :title="item.path"
-              :aria-current="item.path === selected ? 'true' : undefined"
+              :aria-current="item.path === selected && !mediaActive ? 'true' : undefined"
               @click="emit('select', item.path)"
             >
-              <UIcon :name="item.icon" class="size-3.5 shrink-0" aria-hidden="true" />
+              <UIcon
+                :name="item.icon"
+                class="size-3.5 shrink-0"
+                :class="item.path === selected && !mediaActive ? 'text-primary' : ''"
+                aria-hidden="true"
+              />
               <span class="truncate text-xs font-medium">{{ item.label }}</span>
+            </button>
+          </li>
+          <li :class="collapsed ? 'flex justify-center' : ''">
+            <UTooltip v-if="collapsed" text="Media library" :content="{ side: 'right' }">
+              <UButton
+                icon="i-lucide-images"
+                color="neutral"
+                :variant="mediaActive ? 'soft' : 'ghost'"
+                square
+                size="sm"
+                aria-label="Media library"
+                :aria-current="mediaActive ? 'page' : undefined"
+                @click="emit('select-media')"
+              />
+            </UTooltip>
+            <button
+              v-else
+              type="button"
+              class="group flex w-full items-center gap-2 rounded-md py-1.5 px-2.5 text-left transition-colors"
+              :class="mediaActive
+                ? 'bg-elevated font-medium text-highlighted'
+                : 'text-muted hover:bg-elevated/60 hover:text-default'"
+              :aria-current="mediaActive ? 'page' : undefined"
+              @click="emit('select-media')"
+            >
+              <UIcon
+                name="i-lucide-images"
+                class="size-3.5 shrink-0"
+                :class="mediaActive ? 'text-primary' : ''"
+                aria-hidden="true"
+              />
+              <span class="truncate text-xs font-medium">Media library</span>
             </button>
           </li>
         </ul>
@@ -313,16 +364,16 @@ function extension(path: string): string {
               </button>
               <button
                 type="button"
-                class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm px-1 py-0.5 text-left font-mono text-[10px] tracking-[0.15em] uppercase transition-colors"
-                :class="selectedFolder === group.folder && !selected
+                class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm px-1 py-0.5 text-left text-xs font-medium whitespace-nowrap transition-colors"
+                :class="selectedFolder === group.folder && !selected && !mediaActive
                   ? 'bg-elevated text-highlighted'
                   : 'text-dimmed hover:text-muted'"
                 :title="`Open ${group.folder || 'root'} overview`"
                 @click.stop="emit('select-folder', group.folder)"
               >
                 <UIcon name="i-lucide-folder-closed" class="size-3 shrink-0" aria-hidden="true" />
-                <span class="truncate">{{ group.folder || '/' }}</span>
-                <span class="ml-auto">{{ group.documents.length }}</span>
+                <span class="truncate">{{ group.folder || 'Root pages' }}</span>
+                <span class="ml-auto tabular-nums">{{ group.documents.length }}</span>
               </button>
             </div>
           </template>
@@ -332,22 +383,27 @@ function extension(path: string): string {
               <li v-for="document in group.documents" :key="document">
                 <button
                   type="button"
-                  class="group flex w-full items-center gap-2 rounded-md border-l-2 py-1.5 pr-2 pl-2.5 text-left transition-colors"
-                  :class="document === selected
-                    ? 'border-primary bg-elevated text-highlighted'
-                    : 'border-transparent text-muted hover:border-muted hover:bg-elevated/60 hover:text-default'"
+                  class="group flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left whitespace-nowrap transition-colors"
+                  :class="document === selected && !mediaActive
+                    ? 'bg-elevated font-medium text-highlighted'
+                    : 'text-muted hover:bg-elevated/60 hover:text-default'"
                   :title="document"
-                  :aria-current="document === selected ? 'true' : undefined"
+                  :aria-current="document === selected && !mediaActive ? 'true' : undefined"
                   @click="emit('select', document)"
                 >
-                  <UIcon name="i-lucide-file-text" class="size-3.5 shrink-0" aria-hidden="true" />
+                  <UIcon
+                    name="i-lucide-file-text"
+                    class="size-3.5 shrink-0"
+                    :class="document === selected && !mediaActive ? 'text-primary' : ''"
+                    aria-hidden="true"
+                  />
                   <span class="truncate font-mono text-xs">{{ baseName(document) }}</span>
                   <span
                     v-if="isDraftDoc(document)"
                     class="size-1.5 shrink-0 rounded-full bg-warning"
                     title="Draft"
                   />
-                  <span class="ml-auto shrink-0 font-mono text-[9px] tracking-wider text-dimmed uppercase">{{ extension(document) }}</span>
+                  <span class="ml-auto shrink-0 font-mono text-[10px] text-dimmed lowercase">{{ extension(document) }}</span>
                 </button>
               </li>
             </ul>
@@ -357,12 +413,12 @@ function extension(path: string): string {
 
       <!-- Full-text matches, shown while a filter is typed -->
       <section v-if="!collapsed && filter.trim().length >= 2" class="mt-2 border-t border-default pt-3">
-        <h3 class="flex items-center gap-1.5 px-1 py-1 font-mono text-[10px] tracking-[0.15em] text-dimmed uppercase">
+        <h3 class="flex items-center gap-1.5 px-1 py-1 text-xs font-medium text-dimmed">
           <UIcon name="i-lucide-text-search" class="size-3" aria-hidden="true" />
           In content
         </h3>
         <p v-if="searching" class="flex items-center gap-2 px-1 py-2 text-xs text-muted">
-          <UIcon name="i-lucide-loader-circle" class="size-3 animate-spin" aria-hidden="true" />
+          <UIcon name="i-lucide-loader-circle" class="size-3 motion-safe:animate-spin" aria-hidden="true" />
           Searching…
         </p>
         <p v-else-if="!contentMatches.length" class="px-1 py-2 text-xs text-muted">No content matches.</p>

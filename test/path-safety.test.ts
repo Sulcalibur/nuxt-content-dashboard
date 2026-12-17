@@ -4,7 +4,11 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   assertSafeDocumentPath,
+  assertSafeExistingMediaDirectory,
+  assertSafeMediaDirectory,
   assertSafeMediaPath,
+  normalizeExistingMediaDirectory,
+  normalizeMediaDirectory,
   normalizeMediaPath,
   UnsafePathError,
 } from '../src/runtime/server/utils/path-safety'
@@ -97,5 +101,49 @@ describe('media paths', () => {
     expect(() => assertSafeMediaPath(root, 'media-link/cat.png')).toThrow(
       UnsafePathError,
     )
+  })
+})
+
+describe('normalizeMediaDirectory / assertSafeMediaDirectory', () => {
+  it('normalises nested folders and slugifies spaces to hyphens', () => {
+    expect(normalizeMediaDirectory('naming folder')).toBe('naming-folder')
+    expect(normalizeMediaDirectory('  Blog / 2026 Hero! \\ Café/ ')).toBe(
+      'blog/2026-hero/cafe',
+    )
+  })
+
+  it.each([
+    ['traversal', '../escape'],
+    ['absolute path', '/etc/passwd'],
+    ['hidden folder', '.git/hooks'],
+    ['null byte', 'blog\0/hero'],
+    ['empty path', '   ///  '],
+    ['symbols only', '---'],
+  ])('rejects %s', (_label, dir) => {
+    expect(() => normalizeMediaDirectory(dir)).toThrow(UnsafePathError)
+  })
+
+  it('resolves a safe directory and rejects symlink escapes', () => {
+    expect(assertSafeMediaDirectory(root, 'blog/images')).toBe(
+      join(root, 'blog/images'),
+    )
+    symlinkSync(outside, join(root, 'dir-link'))
+    expect(() => assertSafeMediaDirectory(root, 'dir-link/nested')).toThrow(
+      UnsafePathError,
+    )
+  })
+
+  it('validates existing folder names without altering spaces while blocking traversal', () => {
+    expect(normalizeExistingMediaDirectory('naming folder/sub/')).toBe('naming folder/sub')
+    expect(assertSafeExistingMediaDirectory(root, 'naming folder')).toBe(
+      join(root, 'naming folder'),
+    )
+    expect(() => normalizeExistingMediaDirectory('/naming folder/')).toThrow(
+      UnsafePathError,
+    )
+    expect(() => normalizeExistingMediaDirectory('../escape')).toThrow(
+      UnsafePathError,
+    )
+    expect(() => normalizeExistingMediaDirectory('.git')).toThrow(UnsafePathError)
   })
 })

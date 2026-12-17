@@ -562,3 +562,55 @@ export function serializePageTypeConfig(type: ResolvedPageType): string {
   }
   return JSON.stringify({ [type.id]: config }, null, 2)
 }
+
+/**
+ * Merges a browser-saved Layout Studio override over the latest configured
+ * blueprint so user customisations survive while newly added code fields and
+ * sections appear automatically.
+ */
+export function mergePageTypeOverride(
+  base: ResolvedPageType,
+  override: ResolvedPageType,
+): ResolvedPageType {
+  const mergedFields: Record<string, ResolvedPageField> = {
+    ...override.fields,
+  }
+  const mergedLayout = (
+    override.layout.length
+      ? override.layout
+      : Object.keys(override.fields).length
+        ? [{ label: 'Fields', fields: Object.keys(override.fields) }]
+        : []
+  ).map((section) => ({
+    label: section.label,
+    fields: [...section.fields],
+  }))
+
+  const listed = new Set(mergedLayout.flatMap((section) => section.fields))
+
+  for (const [key, field] of Object.entries(base.fields)) {
+    if (Object.prototype.hasOwnProperty.call(mergedFields, key)) continue
+    mergedFields[key] = { ...field }
+    if (listed.has(key)) continue
+    const baseSection = base.layout.find((section) =>
+      section.fields.includes(key),
+    )
+    const sectionLabel = baseSection?.label ?? 'Fields'
+    const existingSection = mergedLayout.find(
+      (section) => section.label === sectionLabel,
+    )
+    if (existingSection) {
+      existingSection.fields.push(key)
+    } else {
+      mergedLayout.push({ label: sectionLabel, fields: [key] })
+    }
+    listed.add(key)
+  }
+
+  return {
+    ...base,
+    ...override,
+    fields: mergedFields,
+    layout: mergedLayout,
+  }
+}

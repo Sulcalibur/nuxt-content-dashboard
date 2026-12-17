@@ -73,8 +73,8 @@ const props = withDefaults(defineProps<{ title: string; size?: 'sm' | 'lg' }>(),
     ])
   })
 
-  it('reads named slots in source order, without the default one', () => {
-    const { slots } = parseComponentSource(
+  it('reads named slots in source order and detects default slot', () => {
+    const { slots, hasDefaultSlot } = parseComponentSource(
       'Hero.vue',
       `<template>
   <section>
@@ -87,6 +87,23 @@ const props = withDefaults(defineProps<{ title: string; size?: 'sm' | 'lg' }>(),
     )
 
     expect(slots).toEqual(['description', 'footer'])
+    expect(hasDefaultSlot).toBe(true)
+  })
+
+  it('reads ContentSlot and MDCSlot tags', () => {
+    const { slots, hasDefaultSlot } = parseComponentSource(
+      'Banner.vue',
+      `<template>
+  <div>
+    <ContentSlot :use="$slots.title" unwrap="p" />
+    <MDCSlot name="actions" />
+    <ContentSlot />
+  </div>
+</template>`,
+    )
+
+    expect(slots).toEqual(['title', 'actions'])
+    expect(hasDefaultSlot).toBe(true)
   })
 
   it('returns no props and no slots for a component it cannot read', () => {
@@ -95,16 +112,21 @@ const props = withDefaults(defineProps<{ title: string; size?: 'sm' | 'lg' }>(),
       label: 'Plain',
       props: [],
       slots: [],
+      hasDefaultSlot: false,
     })
   })
 
   it.each([
-    ['SmokeNote.vue', 'smoke-note'],
-    ['CardGroup.vue', 'card-group'],
-    ['ProseA.vue', 'prose-a'],
-    ['note-card.vue', 'note-card'],
-  ])('turns %s into ::%s', (file, name) => {
-    expect(parseComponentSource(file, '').name).toBe(name)
+    ['SmokeNote.vue', 'smoke-note', 'SmokeNote'],
+    ['CardGroup.vue', 'card-group', 'CardGroup'],
+    ['ProseA.vue', 'prose-a', 'ProseA'],
+    ['note-card.vue', 'note-card', 'NoteCard'],
+    ['marketing/Hero.vue', 'marketing-hero', 'MarketingHero'],
+    ['blog/BlogCard.vue', 'blog-card', 'BlogCard'],
+  ])('turns %s into ::%s (%s)', (file, name, label) => {
+    const parsed = parseComponentSource(file, '')
+    expect(parsed.name).toBe(name)
+    expect(parsed.label).toBe(label)
   })
 })
 
@@ -120,7 +142,9 @@ function entry(overrides: Partial<PaletteComponent> = {}): PaletteComponent {
 }
 
 describe('componentBlock', () => {
-  const alert = entry({
+  const button = entry({
+    name: 'badge',
+    label: 'Badge',
     props: [
       { name: 'type', type: 'string', required: false },
       { name: 'count', type: 'number', required: false },
@@ -129,32 +153,52 @@ describe('componentBlock', () => {
     ],
   })
 
-  it('writes every prop kind in MDC form', () => {
-    const { text } = componentBlock(
-      alert,
-      { type: 'warn "ing"', count: 3, flag: true, items: '["a","b"]' },
+  const callout = entry({
+    name: 'callout',
+    label: 'Callout',
+    hasDefaultSlot: true,
+    props: [{ name: 'type', type: 'string', required: false }],
+  })
+
+  it('uses inline MDC syntax for slot-less components with scalar props', () => {
+    const { text, caret } = componentBlock(
+      button,
+      { type: 'warn "ing"', count: 3, flag: true },
       {},
     )
 
-    expect(text).toBe(
-      '::alert{type="warn \\"ing\\"" count=3 flag :items=\'["a","b"]\'}\n\n::\n',
+    expect(text).toBe(':badge{type="warn \\"ing\\"" count=3 flag}\n')
+    expect(text.slice(0, caret)).toBe(':badge{type="warn \\"ing\\"" count=3 flag}')
+  })
+
+  it('uses a YAML prop block when json props are present', () => {
+    const { text } = componentBlock(
+      button,
+      { type: 'info', items: '["a","b"]' },
+      {},
     )
+
+    expect(text).toBe('::badge\n---\ntype: info\nitems:\n  - a\n  - b\n---\n::\n')
   })
 
   it('leaves out empty, false and non-numeric values', () => {
-    const { text } = componentBlock(alert, { type: '', count: 'x', flag: false }, {})
-    expect(text).toBe('::alert\n\n::\n')
+    const { text } = componentBlock(button, { type: '', count: 'x', flag: false }, {})
+    expect(text).toBe(':badge\n')
   })
 
-  it('keeps a single quote inside a JSON prop valid', () => {
-    const { text } = componentBlock(alert, { items: "['a']" }, {})
-    expect(text).toBe("::alert{:items='[\\u0027a\\u0027]'}\n\n::\n")
+  it('falls back cleanly on invalid JSON prop input', () => {
+    const { text } = componentBlock(button, { items: "['a']" }, {})
+    expect(text).toBe("::badge\n---\nitems: \"['a']\"\n---\n::\n")
   })
 
-  it('puts the caret on the blank line of an empty block', () => {
-    const { text, caret } = componentBlock(entry(), {}, {})
-    expect(text.slice(0, caret)).toBe('::alert\n')
-    expect(text.slice(caret)).toBe('\n::\n')
+  it('writes default slot content inside block components and puts caret in the body', () => {
+    const { text, caret } = componentBlock(callout, { type: 'tip' }, { default: 'Note here' })
+    expect(text).toBe('::callout{type="tip"}\nNote here\n\n::\n')
+    expect(text.slice(0, caret)).toBe('::callout{type="tip"}\nNote here')
+
+    const empty = componentBlock(callout, {}, {})
+    expect(empty.text.slice(0, empty.caret)).toBe('::callout\n')
+    expect(empty.text.slice(empty.caret)).toBe('\n::\n')
   })
 
   it('writes named slots and puts the caret at the end of the first one', () => {
@@ -163,6 +207,13 @@ describe('componentBlock', () => {
 
     expect(text).toBe('::hero\n#title\nHello\n\n#description\n\n::\n')
     expect(text.slice(0, caret)).toBe('::hero\n#title\nHello')
+  })
+
+  it('appends #default when named slots and a default slot are both present', () => {
+    const hero = entry({ name: 'hero', slots: ['title'], hasDefaultSlot: true })
+    const { text } = componentBlock(hero, {}, { title: 'Hello', default: 'Body text' })
+
+    expect(text).toBe('::hero\n#title\nHello\n\n#default\nBody text\n\n::\n')
   })
 })
 
@@ -191,25 +242,35 @@ describe('findMdcProblems', () => {
     ])
   })
 
-  it('matches nested blocks by their marker', () => {
-    expect(findMdcProblems(':::hero\n::card\n::\n:::\n', known)).toEqual([])
+  it('matches nested and indented blocks by their marker', () => {
+    expect(findMdcProblems(':::hero\n  ::card\n  ::\n:::\n', known)).toEqual([])
     expect(findMdcProblems(':::hero\n::\n', known)).toEqual([
       { line: 1, kind: 'unclosed', message: '::hero is not closed' },
       { line: 2, kind: 'unclosed', message: 'A closing :: has no component to close' },
     ])
   })
 
+  it('ignores YAML prop blocks inside components', () => {
+    expect(
+      findMdcProblems('::card\n---\nitems:\n  - one\n---\ntext\n::\n', known),
+    ).toEqual([])
+  })
+
   it('reads props on an opening line', () => {
     expect(findMdcProblems('::card{type="warning"}\n::\n', known)).toEqual([])
   })
 
-  it('ignores markers inside fenced code', () => {
+  it('ignores markers inside fenced code and inline backticks', () => {
     expect(findMdcProblems('```md\n::card\n::\n```\n', known)).toEqual([])
     expect(findMdcProblems('~~~\n::foo\n~~~\n', known)).toEqual([])
+    expect(findMdcProblems('Use `:unknown{a="b"}` safely.\n', known)).toEqual([])
   })
 
-  it('ignores inline components', () => {
+  it('validates inline components against known names', () => {
     expect(findMdcProblems('Text with :card{type="info"} inline.\n', known)).toEqual([])
+    expect(findMdcProblems('Text with :unknown{type="info"} inline.\n', known)).toEqual([
+      { line: 1, kind: 'unknown', message: ':unknown is not in the component palette' },
+    ])
   })
 })
 
@@ -217,23 +278,36 @@ describe('discoverContentComponents', () => {
   function srcDir(): string {
     const root = mkdtempSync(join(tmpdir(), 'content-dashboard-palette-'))
     const directory = join(root, 'components', 'content')
-    mkdirSync(directory, { recursive: true })
+    mkdirSync(join(directory, 'marketing'), { recursive: true })
     writeFileSync(
       join(directory, 'SmokeNote.vue'),
       '<script setup lang="ts">\ndefineProps<{ type?: string }>()\n</script>\n<template><div><slot name="footer" /></div></template>',
     )
     writeFileSync(join(directory, 'CardGroup.vue'), '<template><div><slot /></div></template>')
+    writeFileSync(
+      join(directory, 'marketing', 'Hero.vue'),
+      '<template><section><ContentSlot :use="$slots.title" /></section></template>',
+    )
     writeFileSync(join(directory, 'notes.txt'), 'not a component')
     return root
   }
 
-  it('lists the components in the directory, sorted, with their props and slots', async () => {
+  it('lists components recursively, sorted, with props and default/named slots', async () => {
     await expect(discoverContentComponents([srcDir()])).resolves.toEqual([
       {
         name: 'card-group',
         label: 'CardGroup',
         props: [],
         slots: [],
+        hasDefaultSlot: true,
+        source: 'content',
+      },
+      {
+        name: 'marketing-hero',
+        label: 'MarketingHero',
+        props: [],
+        slots: ['title'],
+        hasDefaultSlot: false,
         source: 'content',
       },
       {
@@ -241,6 +315,7 @@ describe('discoverContentComponents', () => {
         label: 'SmokeNote',
         props: [{ name: 'type', type: 'string', required: false }],
         slots: ['footer'],
+        hasDefaultSlot: false,
         source: 'content',
       },
     ])
@@ -261,6 +336,7 @@ describe('mergePaletteComponents', () => {
         description: 'A note',
         props: { type: 'string', cover: 'image' },
         slots: ['footer'],
+        hasDefaultSlot: true,
       },
       { name: 'u-button', props: { to: 'string' } },
       { name: '' },
@@ -276,6 +352,7 @@ describe('mergePaletteComponents', () => {
           { name: 'cover', type: 'image', required: false },
         ],
         slots: ['footer'],
+        hasDefaultSlot: true,
         source: 'option',
       },
       {
@@ -284,6 +361,7 @@ describe('mergePaletteComponents', () => {
         description: undefined,
         props: [{ name: 'to', type: 'string', required: false }],
         slots: [],
+        hasDefaultSlot: false,
         source: 'option',
       },
     ])

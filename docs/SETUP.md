@@ -67,12 +67,13 @@ You need `@nuxt/ui` as well as the dashboard module. Nuxt UI provides the
 dashboard's interface.
 
 ```bash
-pnpm add nuxt-content-dashboard
+pnpm add github:Sulcalibur/nuxt-content-dashboard
 npx nuxi module add ui
 ```
 
-If you're installing from a local checkout (before it's on npm), build the
-module repo and add it by path:
+Once published to npm, you can install via `pnpm add nuxt-content-dashboard`. If
+you're installing from a local checkout, build the module repo and add it by
+path:
 
 ```bash
 # in the module repo
@@ -126,8 +127,9 @@ commit like `content: update welcome.md`.
 
 Click a folder in the sidebar to see its collection view (a table for articles,
 a card grid for image-led types). The buttons along the top switch between
-Studio, Split, Preview, Changes and History, and the page type button (for
-example "Blog post · Editorial") opens the Layout editor.
+Studio, Split, Preview, Changes and History, switch canvas widths (**Standard**,
+**Wide**, **Full**), and the page type button (for example "Blog post ·
+Editorial") opens the Layout editor.
 
 ## 5. Optional: page types
 
@@ -237,8 +239,9 @@ can also be configured from the dashboard when a page type has the
 
 ## 7. Optional: insertable components
 
-Any `.vue` file in `components/content/` appears in the dashboard's Insert
-palette, with its props and slots read from the file. Put one there:
+Any `.vue` file in `components/content/` (including nested folders) appears in
+the dashboard's Insert palette and Blocks gallery, with its props and slots
+read from the file. Put one there:
 
 ```vue
 <!-- components/content/Callout.vue -->

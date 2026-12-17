@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { parseDate, type DateValue } from '@internationalized/date'
 import { parseDocument } from 'yaml'
+import { useRuntimeConfig } from '#imports'
 import {
   humanizeKey,
   type PageFieldType,
@@ -110,6 +112,12 @@ watch(
 
 const excluded = computed(() => new Set(props.excludeKeys ?? []))
 const hasBlueprint = computed(() => Object.keys(props.fields ?? {}).length > 0)
+const runtimeLayouts = computed<string[]>(() => {
+  const raw = (useRuntimeConfig().public.contentDashboard as { layouts?: unknown })?.layouts
+  return Array.isArray(raw)
+    ? raw.filter((value): value is string => typeof value === 'string' && value.length > 0)
+    : []
+})
 
 /** Blueprint fields grouped in tabs; every non-excluded field appears once. */
 const tabs = computed(() => {
@@ -200,9 +208,48 @@ function onColorPick(key: string, value: string | undefined) {
   }
 }
 
+const ISO_DATE_RE = /^(\d{4}-\d{2}-\d{2})/
+
+function calendarDateFor(key: string): DateValue | undefined {
+  const raw = entries.value[key]
+  const text =
+    raw instanceof Date && !Number.isNaN(raw.getTime())
+      ? raw.toISOString().slice(0, 10)
+      : displayValue(key).trim()
+  const match = ISO_DATE_RE.exec(text)
+  if (!match) return undefined
+  try {
+    return parseDate(match[1]!)
+  } catch {
+    return undefined
+  }
+}
+
+function onDateChange(key: string, value: unknown) {
+  if (!value) {
+    writeField(key, '')
+    return
+  }
+  if (
+    typeof value === 'object' &&
+    'year' in value &&
+    'month' in value &&
+    'day' in value
+  ) {
+    const { year, month, day } = value as {
+      year: number
+      month: number
+      day: number
+    }
+    const iso = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    writeField(key, iso)
+  }
+}
+
 function widgetFor(key: string): PageFieldType {
   const blueprint = props.fields?.[key]
   if (blueprint) return blueprint.type
+  if (key === 'layout' && runtimeLayouts.value.length > 0) return 'select'
   const value = entries.value[key]
   if (typeof value === 'boolean') return 'toggle'
   if (typeof value === 'number') return 'number'
@@ -211,7 +258,9 @@ function widgetFor(key: string): PageFieldType {
   }
   if (value !== null && typeof value === 'object') return 'json'
   if (typeof value === 'string') {
-    if (HEX_COLOR_RE.test(value.trim()) || (/colou?r/i.test(key) && !/mode$/i.test(key))) {
+    const trimmed = value.trim()
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return 'date'
+    if (HEX_COLOR_RE.test(trimmed) || (/colou?r/i.test(key) && !/mode$/i.test(key))) {
       return 'color'
     }
   }
@@ -256,7 +305,12 @@ function isHalfWidth(key: string): boolean {
 }
 
 function fieldOptions(key: string): Array<{ label: string, value: string }> {
-  return props.fields?.[key]?.options ?? []
+  const configured = props.fields?.[key]?.options
+  if (configured) return configured
+  if (key === 'layout' && runtimeLayouts.value.length > 0) {
+    return runtimeLayouts.value.map((name) => ({ label: humanizeKey(name), value: name }))
+  }
+  return []
 }
 
 function fieldRequired(key: string): boolean {
@@ -443,10 +497,10 @@ function initFrontmatter() {
 
 <template>
   <div :class="compact ? 'space-y-5 p-4' : 'mx-auto max-w-3xl space-y-6 p-6'">
-    <p v-if="collection && !compact" class="flex items-center gap-1.5 font-mono text-[10px] tracking-wider text-dimmed uppercase">
-      <UIcon name="i-lucide-database" class="size-3" aria-hidden="true" />
-      Collection: {{ collection }}
-      <span v-if="Object.keys(schema ?? {}).length">· {{ Object.keys(schema ?? {}).length }} indexed fields</span>
+    <p v-if="collection && !compact" class="flex items-center gap-1.5 text-xs text-dimmed">
+      <UIcon name="i-lucide-database" class="size-3.5" aria-hidden="true" />
+      <span>Collection <span class="font-mono text-default">{{ collection }}</span></span>
+      <span v-if="Object.keys(schema ?? {}).length" class="tabular-nums">({{ Object.keys(schema ?? {}).length }} indexed fields)</span>
     </p>
 
     <UAlert
@@ -480,7 +534,7 @@ function initFrontmatter() {
 
       <template v-else>
       <section v-for="tab in visibleTabs" :key="tab.label" class="space-y-3">
-        <p v-if="!useTabs" class="font-mono text-[10px] tracking-wider text-dimmed uppercase">{{ tab.label }}</p>
+        <p v-if="!useTabs" class="text-xs font-medium text-muted">{{ tab.label }}</p>
         <div :class="compact ? 'space-y-3.5' : 'grid gap-4 sm:grid-cols-2'">
           <UFormField
             v-for="key in tab.fields"
@@ -546,7 +600,7 @@ function initFrontmatter() {
                 <template #content>
                   <div class="w-64 space-y-3 p-3">
                     <div class="space-y-1.5">
-                      <p class="font-mono text-[10px] tracking-wider text-dimmed uppercase">Theme variables</p>
+                      <p class="text-[11px] font-medium text-dimmed">Theme variables</p>
                       <div class="grid grid-cols-2 gap-1">
                         <UButton
                           v-for="preset in THEME_COLOR_PRESETS"
@@ -567,7 +621,7 @@ function initFrontmatter() {
                     </div>
                     <USeparator />
                     <div class="space-y-1.5">
-                      <p class="font-mono text-[10px] tracking-wider text-dimmed uppercase">Custom colour</p>
+                      <p class="text-[11px] font-medium text-dimmed">Custom colour</p>
                       <div @pointerdown="activeColorPickerKey = key">
                         <UColorPicker
                           :model-value="pickerHex(key)"
@@ -604,10 +658,36 @@ function initFrontmatter() {
               @update:model-value="(value: string | number) => setDraft(key, String(value))"
               @change="commitField(key, 'number')"
             />
+            <UInputDate
+              v-else-if="widgetFor(key) === 'date'"
+              :model-value="calendarDateFor(key)"
+              class="w-full"
+              @update:model-value="(value: unknown) => onDateChange(key, value)"
+            >
+              <template #trailing>
+                <UPopover :content="{ align: 'end', sideOffset: 6 }">
+                  <UButton
+                    color="neutral"
+                    variant="link"
+                    size="sm"
+                    icon="i-lucide-calendar"
+                    :aria-label="`Pick date for ${fieldLabel(key)}`"
+                    class="px-0"
+                  />
+                  <template #content>
+                    <UCalendar
+                      :model-value="calendarDateFor(key)"
+                      class="p-2"
+                      @update:model-value="(value: unknown) => onDateChange(key, value)"
+                    />
+                  </template>
+                </UPopover>
+              </template>
+            </UInputDate>
             <UInput
               v-else
               :model-value="draftOf(key)"
-              :type="widgetFor(key) === 'date' ? 'date' : 'text'"
+              type="text"
               :placeholder="fieldPlaceholder(key)"
               class="w-full"
               @update:model-value="(value: string | number) => setDraft(key, String(value))"
@@ -618,7 +698,7 @@ function initFrontmatter() {
       </section>
 
       <section v-if="extraKeys.length" class="space-y-3 border-t border-default pt-4">
-        <p class="font-mono text-[10px] tracking-wider text-dimmed uppercase">{{ isJson ? 'Fields' : 'Other frontmatter' }}</p>
+        <p class="text-xs font-medium text-muted">{{ isJson ? 'Fields' : 'Other frontmatter' }}</p>
         <div :class="compact ? 'space-y-3.5' : 'grid gap-4 sm:grid-cols-2'">
           <UFormField
             v-for="key in extraKeys"
@@ -673,7 +753,7 @@ function initFrontmatter() {
                     <template #content>
                       <div class="w-64 space-y-3 p-3">
                         <div class="space-y-1.5">
-                          <p class="font-mono text-[10px] tracking-wider text-dimmed uppercase">Theme variables</p>
+                          <p class="text-[11px] font-medium text-dimmed">Theme variables</p>
                           <div class="grid grid-cols-2 gap-1">
                             <UButton
                               v-for="preset in THEME_COLOR_PRESETS"
@@ -694,7 +774,7 @@ function initFrontmatter() {
                         </div>
                         <USeparator />
                         <div class="space-y-1.5">
-                          <p class="font-mono text-[10px] tracking-wider text-dimmed uppercase">Custom colour</p>
+                          <p class="text-[11px] font-medium text-dimmed">Custom colour</p>
                           <div @pointerdown="activeColorPickerKey = key">
                             <UColorPicker
                               :model-value="pickerHex(key)"
@@ -715,6 +795,32 @@ function initFrontmatter() {
                     @change="commitField(key, 'color')"
                   />
                 </UFieldGroup>
+                <UInputDate
+                  v-else-if="widgetFor(key) === 'date'"
+                  :model-value="calendarDateFor(key)"
+                  class="w-full"
+                  @update:model-value="(value: unknown) => onDateChange(key, value)"
+                >
+                  <template #trailing>
+                    <UPopover :content="{ align: 'end', sideOffset: 6 }">
+                      <UButton
+                        color="neutral"
+                        variant="link"
+                        size="sm"
+                        icon="i-lucide-calendar"
+                        :aria-label="`Pick date for ${fieldLabel(key)}`"
+                        class="px-0"
+                      />
+                      <template #content>
+                        <UCalendar
+                          :model-value="calendarDateFor(key)"
+                          class="p-2"
+                          @update:model-value="(value: unknown) => onDateChange(key, value)"
+                        />
+                      </template>
+                    </UPopover>
+                  </template>
+                </UInputDate>
                 <UInput
                   v-else
                   :model-value="draftOf(key)"

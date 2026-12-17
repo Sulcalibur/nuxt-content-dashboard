@@ -18,6 +18,7 @@ const props = defineProps<{
   components: PaletteComponent[]
   componentsScoped?: boolean
   documents?: string[]
+  frontmatterKeys?: string[]
   collection?: string | null
   schema?: Record<string, string>
   fmVersion: number
@@ -38,24 +39,52 @@ const emit = defineEmits<{
 const inspectorTab = ref<'fields' | 'blocks'>('fields')
 const galleryRef = ref<{ selectByName: (name: string) => void } | null>(null)
 
-const EDITOR_WIDE_KEY = 'nuxt-content-dashboard:editor-wide'
-const editorWide = ref(false)
+type EditorWidth = 'standard' | 'wide' | 'full'
+
+const EDITOR_WIDTH_KEY = 'nuxt-content-dashboard:editor-width'
+const LEGACY_EDITOR_WIDE_KEY = 'nuxt-content-dashboard:editor-wide'
+const editorWidth = ref<EditorWidth>('standard')
+
+const widthOptions: Array<{
+  id: EditorWidth
+  label: string
+  icon: string
+  hint: string
+}> = [
+  { id: 'standard', label: 'Standard', icon: 'i-lucide-panel-right', hint: 'Standard width (show sidebar)' },
+  { id: 'wide', label: 'Wide', icon: 'i-lucide-move-horizontal', hint: 'Wide editor (centered, hide sidebar)' },
+  { id: 'full', label: 'Full', icon: 'i-lucide-maximize-2', hint: 'Full width (hide sidebar)' },
+]
+
+const showInspector = computed(() => editorWidth.value === 'standard')
+const editorContainerClass = computed(() =>
+  editorWidth.value === 'full'
+    ? 'max-w-none'
+    : editorWidth.value === 'wide'
+      ? 'max-w-5xl'
+      : 'max-w-3xl',
+)
 
 onMounted(() => {
   if (import.meta.client) {
     try {
-      editorWide.value = localStorage.getItem(EDITOR_WIDE_KEY) === '1'
+      const saved = localStorage.getItem(EDITOR_WIDTH_KEY)
+      if (saved === 'standard' || saved === 'wide' || saved === 'full') {
+        editorWidth.value = saved
+      } else if (localStorage.getItem(LEGACY_EDITOR_WIDE_KEY) === '1') {
+        editorWidth.value = 'full'
+      }
     } catch {
-      editorWide.value = false
+      editorWidth.value = 'standard'
     }
   }
 })
 
-function toggleEditorWide() {
-  editorWide.value = !editorWide.value
+function setEditorWidth(width: EditorWidth) {
+  editorWidth.value = width
   if (import.meta.client) {
     try {
-      localStorage.setItem(EDITOR_WIDE_KEY, editorWide.value ? '1' : '0')
+      localStorage.setItem(EDITOR_WIDTH_KEY, width)
     } catch {
       // Ignore storage failures in private browsing.
     }
@@ -77,7 +106,7 @@ function componentChipIcon(entry: PaletteComponent): string {
 }
 
 function quickSelectComponent(name: string) {
-  editorWide.value = false
+  editorWidth.value = 'standard'
   inspectorTab.value = 'blocks'
   void nextTick(() => galleryRef.value?.selectByName(name))
 }
@@ -243,7 +272,7 @@ const sidebarExcludeKeys = computed(() => {
       @media-settings-saved="(dest: string) => emit('media-settings-saved', dest)"
     />
     <div v-if="!isJson" class="mx-auto max-w-3xl border-t border-default px-6 pt-5 pb-10">
-      <p class="mb-2 font-mono text-[10px] tracking-wider text-dimmed uppercase">Markdown body</p>
+      <p class="mb-2 text-xs font-medium text-muted">Markdown body</p>
       <UTextarea
         id="document-content"
         v-model="body"
@@ -362,6 +391,7 @@ const sidebarExcludeKeys = computed(() => {
           ref="galleryRef"
           :components="components"
           :documents="documents"
+          :frontmatter-keys="frontmatterKeys"
           :page-type-label="pageType?.label"
           :scoped="componentsScoped"
           @insert="(payload) => emit('insert', payload)"
@@ -375,7 +405,7 @@ const sidebarExcludeKeys = computed(() => {
   <!-- Editorial layout (Kirby 2/3 writing canvas + 1/3 metadata sidebar) -->
   <div v-else class="flex min-h-0 flex-1 flex-col lg:flex-row">
     <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
-      <div :class="['mx-auto flex w-full flex-1 flex-col px-6 py-7 lg:px-10', editorWide ? 'max-w-none' : 'max-w-3xl']">
+      <div :class="['mx-auto flex w-full flex-1 flex-col px-6 py-7 lg:px-10', editorContainerClass]">
         <div class="mb-3 flex items-center gap-2">
           <input
             v-model="title"
@@ -384,19 +414,21 @@ const sidebarExcludeKeys = computed(() => {
             aria-label="Document title"
             class="min-w-0 flex-1 border-0 bg-transparent text-2xl font-semibold tracking-tight text-highlighted outline-none placeholder:text-dimmed"
           >
-          <UTooltip :text="editorWide ? 'Show sidebar & standard width' : 'Wide editor (hide sidebar)'">
-            <UButton
-              :icon="editorWide ? 'i-lucide-panel-right-open' : 'i-lucide-panel-right-close'"
-              :label="editorWide ? 'Sidebar' : 'Wide'"
-              size="xs"
-              :color="editorWide ? 'primary' : 'neutral'"
-              :variant="editorWide ? 'soft' : 'ghost'"
-              class="shrink-0"
-              :aria-label="editorWide ? 'Switch to standard editor width and show sidebar' : 'Expand editor width and hide sidebar'"
-              :aria-pressed="editorWide"
-              @click="toggleEditorWide"
-            />
-          </UTooltip>
+          <UFieldGroup size="xs" role="group" aria-label="Editor width" class="shrink-0">
+            <UTooltip v-for="option in widthOptions" :key="option.id" :text="option.hint">
+              <UButton
+                :icon="option.icon"
+                :label="option.label"
+                size="xs"
+                :color="editorWidth === option.id ? 'primary' : 'neutral'"
+                :variant="editorWidth === option.id ? 'soft' : 'ghost'"
+                class="whitespace-nowrap"
+                :aria-label="option.hint"
+                :aria-pressed="editorWidth === option.id"
+                @click="setEditorWidth(option.id)"
+              />
+            </UTooltip>
+          </UFieldGroup>
         </div>
         <div class="mb-3 flex flex-wrap items-center gap-0.5 border-y border-default py-1.5">
           <UTooltip text="Heading 2">
@@ -460,7 +492,7 @@ const sidebarExcludeKeys = computed(() => {
       </div>
     </div>
 
-    <aside v-if="!editorWide" class="flex w-full shrink-0 flex-col border-t border-default bg-elevated/25 lg:w-80 lg:border-t-0 lg:border-l xl:w-96">
+    <aside v-if="showInspector" class="flex w-full shrink-0 flex-col border-t border-default bg-elevated/25 lg:w-80 lg:border-t-0 lg:border-l xl:w-96">
       <div class="flex items-center gap-1 border-b border-default px-3 py-1.5">
         <UButton
           icon="i-lucide-list-tree"
@@ -508,6 +540,7 @@ const sidebarExcludeKeys = computed(() => {
           ref="galleryRef"
           :components="components"
           :documents="documents"
+          :frontmatter-keys="frontmatterKeys"
           :page-type-label="pageType?.label"
           :scoped="componentsScoped"
           @insert="(payload) => emit('insert', payload)"

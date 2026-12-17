@@ -112,6 +112,31 @@ export async function findMediaReferences(
   return matches.sort((a, b) => a.localeCompare(b))
 }
 
+/**
+ * Replaces every literal occurrence of `fromUrl` with `toUrl` across editable
+ * documents in `contentDir`, returning the relative paths that changed.
+ */
+export async function replaceMediaReferences(
+  contentDir: string,
+  fromUrl: string,
+  toUrl: string,
+): Promise<string[]> {
+  if (!fromUrl || !toUrl || fromUrl === toUrl) return []
+  const root = resolve(contentDir)
+  const updated: string[] = []
+
+  for (const file of await contentFiles(contentDir)) {
+    if (!ALLOWED_EXTENSIONS.has(extname(file).toLowerCase())) continue
+    const source = await readFile(file, 'utf8').catch(() => '')
+    if (!source.includes(fromUrl)) continue
+    const next = source.split(fromUrl).join(toUrl)
+    if (next === source) continue
+    await writeFile(file, next, 'utf8')
+    updated.push(toContentPath(root, file))
+  }
+  return updated.sort((a, b) => a.localeCompare(b))
+}
+
 export interface ContentSearchMatch {
   path: string
   /** 1-based line number of the match. */

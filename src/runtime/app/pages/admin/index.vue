@@ -12,11 +12,12 @@ import {
   useSeoMeta,
 } from '#imports'
 import type { ContentDashboardSaveResult, ContentDocumentMeta, ContentMediaDestination, ContentMediaFile } from '../../composables/useContentDashboardApi'
-import { contentDashboardErrorMessage, formatBytes, useContentDashboardApi } from '../../composables/useContentDashboardApi'
+import { contentDashboardErrorMessage, useContentDashboardApi } from '../../composables/useContentDashboardApi'
 import type { PaletteComponent } from '../../utils/palette'
 import {
   defaultEditorLayout,
   matchPageType,
+  mergePageTypeOverride,
   slugifyTitle,
   starterDocument,
   type EditorLayout,
@@ -26,9 +27,7 @@ import {
 import { parseDocument } from 'yaml'
 import { findMdcProblems } from '../../utils/mdc'
 import {
-  assetIcon,
   assetMarkdown,
-  fileExtension,
   fileName,
   isImagePath,
   suggestImageAlt,
@@ -381,7 +380,8 @@ const fallbackType = computed<ResolvedPageType>(() => ({
 const activeType = computed<ResolvedPageType | null>(() => {
   const base = configuredType.value
   if (!base) return typeOverrides.value.document ?? null
-  return typeOverrides.value[base.id] ?? base
+  const override = typeOverrides.value[base.id]
+  return override ? mergePageTypeOverride(base, override) : base
 })
 
 const editableType = computed<ResolvedPageType>(() => activeType.value ?? fallbackType.value)
@@ -433,6 +433,14 @@ const discoveredKeys = computed<string[]>(() => {
   return []
 })
 
+/** All frontmatter & blueprint field keys for Markdown `$doc.<key>` bindings. */
+const frontmatterKeys = computed<string[]>(() => {
+  if (!isMarkdown.value) return []
+  const keys = new Set<string>(Object.keys(editableType.value.fields))
+  for (const key of discoveredKeys.value) keys.add(key)
+  return [...keys]
+})
+
 function persistTypeOverrides() {
   try {
     window.localStorage.setItem(TYPE_OVERRIDES_KEY, JSON.stringify(typeOverrides.value))
@@ -459,11 +467,17 @@ function resetEditableType() {
   editorTab.value = next === 'split' ? 'split' : 'studio'
 }
 
+const ROOT_LOCATION = '__root__'
+const NEW_FOLDER_LOCATION = '__new__'
+
 const createOpen = ref(false)
 const createTitle = ref('')
 const createPath = ref('')
 const createPathTouched = ref(false)
 const createTemplate = ref('page')
+const createLocation = ref(ROOT_LOCATION)
+const createNewFolder = ref('')
+const createLocationTouched = ref(false)
 const creating = ref(false)
 const renameOpen = ref(false)
 const renameTo = ref('')
@@ -561,6 +575,7 @@ const searchGroups = computed<CommandPaletteGroup[]>(() => {
 function selectFolder(folder: string) {
   if (isDirty.value && !window.confirm('Discard your unsaved changes?')) return
   sidebarOpen.value = false
+  mediaPageOpen.value = false
   selectedPath.value = null
   selectedFolder.value = folder
   content.value = ''
@@ -571,6 +586,8 @@ function selectFolder(folder: string) {
 
 function openCreateInFolder(folder: string) {
   openCreate()
+  createLocationTouched.value = true
+  createLocation.value = folder || ROOT_LOCATION
   const matching = creatableTypes.value.find((type) => {
     const sample = folder ? `${folder}/sample.md` : 'sample.md'
     const jsonSample = folder ? `${folder}/sample.json` : 'sample.json'
@@ -579,6 +596,7 @@ function openCreateInFolder(folder: string) {
   if (matching) {
     createTemplate.value = matching.id
   } else if (folder) {
+    createTemplate.value = 'root-page'
     createPath.value = `${folder}/untitled.md`
     createPathTouched.value = true
   }
@@ -686,9 +704,16 @@ useHead({
 })
 
 async function selectDocument(path: string, line?: number) {
+  if (mediaPageOpen.value && path === selectedPath.value) {
+    sidebarOpen.value = false
+    mediaPageOpen.value = false
+    selectedFolder.value = null
+    return
+  }
   if (isDirty.value && !window.confirm('Discard your unsaved changes?')) return
   // On mobile the sidebar is a slideover: close it once a file is picked.
   sidebarOpen.value = false
+  mediaPageOpen.value = false
   selectedFolder.value = null
   saveResult.value = null
   error.value = ''
@@ -905,6 +930,7 @@ async function overwriteWithMine() {
 
 /** Fallback templates when no page type declares a create template. */
 const legacyTemplates = [
+  { label: 'Root page (/slug)', value: 'root-page' },
   { label: 'Page', value: 'page' },
   { label: 'Blog post', value: 'blog' },
   { label: 'Data file (JSON)', value: 'data' },
@@ -920,6 +946,7 @@ const templateOptions = computed(() =>
           label: type.label,
           value: type.id,
         })),
+        { label: 'Root page (/slug)', value: 'root-page' },
         { label: 'Blank file', value: 'blank' },
       ]
     : legacyTemplates,
@@ -936,16 +963,74 @@ const createValues = computed<TemplateValues>(() => ({
   type: createTemplate.value,
 }))
 
+function slugifyNestedFolder(raw: string): string {
+  return raw
+    .split(/[\\/]+/)
+    .map((segment) => slugifyTitle(segment))
+    .filter(Boolean)
+    .join('/')
+}
+
+const createNewFolderSlug = computed(() => slugifyNestedFolder(createNewFolder.value))
+
+const locationOptions = computed(() => [
+  { label: 'Root (/slug)', value: ROOT_LOCATION },
+  ...folderNames.value.filter(Boolean).map((folder) => ({ label: `${folder}/`, value: folder })),
+  { label: '+ New folder…', value: NEW_FOLDER_LOCATION },
+])
+
+function defaultLocationForTemplate(templateId: string): string {
+  const type = pageTypes.find((item) => item.id === templateId)
+  if (type?.create?.path) {
+    const slash = type.create.path.lastIndexOf('/')
+    return slash === -1 ? ROOT_LOCATION : type.create.path.slice(0, slash)
+  }
+  if (templateId === 'blog') return 'blog'
+  if (templateId === 'data') return 'data'
+  if (templateId === 'page') return 'pages'
+  return ROOT_LOCATION
+}
+
+watch(createTemplate, (value) => {
+  if (!createLocationTouched.value) {
+    createLocation.value = defaultLocationForTemplate(value)
+  }
+})
+
 const suggestedPath = computed(() => {
   const starter = createType.value
     ? starterDocument(createType.value, createValues.value)
     : null
-  if (starter) return starter.path
   const slug = createValues.value.slug
-  if (createTemplate.value === 'blog') return `blog/${slug}.md`
-  if (createTemplate.value === 'data') return `data/${slug}.json`
-  if (createTemplate.value === 'blank') return `${slug}.md`
-  return `pages/${slug}.md`
+  const defaultPath = starter
+    ? starter.path
+    : createTemplate.value === 'blog'
+      ? `blog/${slug}.md`
+      : createTemplate.value === 'data'
+        ? `data/${slug}.json`
+        : createTemplate.value === 'root-page' || createTemplate.value === 'blank'
+          ? `${slug}.md`
+          : `pages/${slug}.md`
+
+  const filename = defaultPath.slice(defaultPath.lastIndexOf('/') + 1)
+  const dir =
+    createLocation.value === NEW_FOLDER_LOCATION
+      ? createNewFolderSlug.value
+      : createLocation.value === ROOT_LOCATION
+        ? ''
+        : createLocation.value
+  return dir ? `${dir}/${filename}` : filename
+})
+
+const createUrlPreview = computed(() => {
+  const clean = createPath.value.trim().replace(/^\/+/, '')
+  if (!clean || !/\.(?:md|mdx)$/i.test(clean)) return ''
+  const withoutExt = clean.replace(/\.(?:md|mdx)$/i, '')
+  if (withoutExt === 'index') return '/'
+  if (withoutExt.endsWith('/index')) {
+    return `/${withoutExt.slice(0, -'/index'.length)}`
+  }
+  return `/${withoutExt}`
 })
 
 watch(suggestedPath, (value) => {
@@ -954,8 +1039,12 @@ watch(suggestedPath, (value) => {
 
 function openCreate() {
   createTitle.value = ''
+  createNewFolder.value = ''
   createPathTouched.value = false
-  createTemplate.value = templateOptions.value[0]?.value ?? 'blank'
+  createLocationTouched.value = false
+  const initialTemplate = templateOptions.value[0]?.value ?? 'root-page'
+  createTemplate.value = initialTemplate
+  createLocation.value = defaultLocationForTemplate(initialTemplate)
   createPath.value = suggestedPath.value
   createOpen.value = true
 }
@@ -971,8 +1060,9 @@ function templateContent(): string {
   switch (createTemplate.value) {
     case 'blog':
       return `---\ntitle: ${JSON.stringify(title)}\ndescription: ''\ndate: ${date}\ncategories: []\ndraft: true\n---\n\n# ${title}\n\n`
+    case 'root-page':
     case 'page':
-      return `---\ntitle: ${JSON.stringify(title)}\ndescription: ''\n---\n\n# ${title}\n\n`
+      return `---\ntitle: ${JSON.stringify(title)}\ndescription: ''\ndraft: false\n---\n\n# ${title}\n\n`
     case 'data':
       return `{\n  "name": ${JSON.stringify(title)}\n}\n`
     default:
@@ -1172,20 +1262,18 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
 
 const MEDIA_DEST_KEY = 'nuxt-content-dashboard:media-destination'
 
+const mediaPageOpen = ref(false)
 const mediaOpen = ref(false)
 const mediaFiles = ref<ContentMediaFile[]>([])
+const mediaDirectories = ref<string[]>([])
 const mediaDestinations = ref<ContentMediaDestination[]>([])
 const mediaDestination = ref('')
-const mediaFolder = ref('')
+const mediaCurrentDir = ref('')
 const mediaMaxSize = ref(0)
 const mediaTruncated = ref(false)
 const mediaPending = ref(false)
+const creatingMediaFolder = ref(false)
 const mediaError = ref('')
-/** Filter typed in the media library; matches paths. */
-const mediaSearch = ref('')
-const mediaInput = ref<HTMLInputElement | null>(null)
-const mediaInsertInput = ref<HTMLInputElement | null>(null)
-const mediaDragOver = ref(false)
 const copiedMediaUrl = ref('')
 let copiedMediaTimer: ReturnType<typeof setTimeout> | undefined
 onScopeDispose(() => clearTimeout(copiedMediaTimer))
@@ -1204,16 +1292,13 @@ const pendingImageTitle = ref('')
 watch(mediaOpen, (value) => {
   if (!value) {
     mediaPick.value = null
-    mediaDragOver.value = false
     pendingImageInsert.value = null
   }
 })
 
-function destinationIcon(destination: ContentMediaDestination): string {
-  if (destination.driver === 'local') return 'i-lucide-hard-drive'
-  if (/r2|cloudflare/i.test(`${destination.id} ${destination.label}`)) return 'i-lucide-cloud'
-  return 'i-lucide-database'
-}
+const storageSettingsDoc = computed(() =>
+  (documents.value?.documents ?? []).find((doc) => matchPageType(doc, pageTypes)?.sidebar === 'overview') ?? null,
+)
 
 const activeMediaDestinationInfo = computed(() =>
   mediaDestinations.value.find((entry) => entry.id === mediaDestination.value) ??
@@ -1223,6 +1308,7 @@ const activeMediaDestinationInfo = computed(() =>
 
 function onMediaSettingsSaved(nextDefault: string) {
   mediaDestination.value = nextDefault
+  mediaCurrentDir.value = ''
   try {
     window.localStorage.setItem(MEDIA_DEST_KEY, nextDefault)
   } catch {
@@ -1233,6 +1319,7 @@ function onMediaSettingsSaved(nextDefault: string) {
 function selectMediaDestination(id: string) {
   if (mediaDestination.value === id) return
   mediaDestination.value = id
+  mediaCurrentDir.value = ''
   try {
     window.localStorage.setItem(MEDIA_DEST_KEY, id)
   } catch {
@@ -1240,21 +1327,6 @@ function selectMediaDestination(id: string) {
   }
   void refreshMedia()
 }
-
-/** The files the library shows: filtered by the search box, in path order. */
-const mediaFiltered = computed(() => {
-  const needle = mediaSearch.value.trim().toLowerCase()
-  if (!needle) return mediaFiles.value
-  return mediaFiles.value.filter((file) => file.path.toLowerCase().includes(needle))
-})
-
-/** "3 files", or "2 of 5 files" while a filter is active. */
-const mediaCountLabel = computed(() => {
-  const total = mediaFiles.value.length
-  const shown = mediaFiltered.value.length
-  const noun = (count: number) => `${count} ${count === 1 ? 'file' : 'files'}`
-  return shown === total ? noun(total) : `${shown} of ${noun(total)}`
-})
 
 async function refreshMedia() {
   mediaPending.value = true
@@ -1264,12 +1336,14 @@ async function refreshMedia() {
     mediaDestinations.value = listing.destinations
     mediaDestination.value = listing.destination
     mediaFiles.value = listing.media
+    mediaDirectories.value = listing.directories ?? []
     mediaMaxSize.value = listing.maxSize
     mediaTruncated.value = listing.truncated
   } catch (cause) {
     // Never show another destination's files under a destination that failed
     // to list (for example an S3/R2 bucket whose credentials are not set yet).
     mediaFiles.value = []
+    mediaDirectories.value = []
     mediaTruncated.value = false
     mediaError.value = contentDashboardErrorMessage(cause)
   } finally {
@@ -1278,22 +1352,156 @@ async function refreshMedia() {
 }
 
 async function openMedia() {
-  mediaSearch.value = ''
   mediaOpen.value = true
   await refreshMedia()
 }
 
-async function uploadMediaFiles(files: File[], insertAfter = false) {
+async function openMediaPage() {
+  sidebarOpen.value = false
+  selectedFolder.value = null
+  mediaPageOpen.value = true
+  await refreshMedia()
+}
+
+function openStorageSettingsFromMedia() {
+  if (!storageSettingsDoc.value) return
+  void selectDocument(storageSettingsDoc.value)
+}
+
+async function createMediaFolder(directory: string) {
+  if (!directory.trim() || creatingMediaFolder.value) return
+  creatingMediaFolder.value = true
+  mediaError.value = ''
+  try {
+    const result = await api.createMediaDirectory(mediaDestination.value, directory)
+    await refreshMedia()
+    mediaCurrentDir.value = result.directory
+  } catch (cause) {
+    mediaError.value = contentDashboardErrorMessage(cause)
+  } finally {
+    creatingMediaFolder.value = false
+  }
+}
+
+async function renameMediaFolder(payload: { from: string; to: string }) {
+  if (!payload.from || !payload.to || payload.from === payload.to) return
+  mediaPending.value = true
+  mediaError.value = ''
+  try {
+    const result = await api.renameMediaDirectory(mediaDestination.value, payload.from, payload.to)
+    if (mediaCurrentDir.value === result.from) {
+      mediaCurrentDir.value = result.to
+    } else if (mediaCurrentDir.value.startsWith(`${result.from}/`)) {
+      mediaCurrentDir.value = `${result.to}${mediaCurrentDir.value.slice(result.from.length)}`
+    }
+    await refreshMedia()
+  } catch (cause) {
+    mediaError.value = contentDashboardErrorMessage(cause)
+  } finally {
+    mediaPending.value = false
+  }
+}
+
+async function deleteMediaFolder(directory: string) {
+  if (!directory) return
+  mediaPending.value = true
+  mediaError.value = ''
+  try {
+    const result = await api.deleteMediaDirectory(mediaDestination.value, directory)
+    if (
+      mediaCurrentDir.value === result.directory ||
+      mediaCurrentDir.value.startsWith(`${result.directory}/`)
+    ) {
+      const slash = result.directory.lastIndexOf('/')
+      mediaCurrentDir.value = slash === -1 ? '' : result.directory.slice(0, slash)
+    }
+    await refreshMedia()
+  } catch (cause) {
+    mediaError.value = contentDashboardErrorMessage(cause)
+  } finally {
+    mediaPending.value = false
+  }
+}
+
+const mediaMoveOpen = ref(false)
+const mediaMoveTarget = ref<{ path: string; directory: string } | null>(null)
+const mediaMoveRefs = ref<string[]>([])
+const mediaMoveChecking = ref(false)
+const mediaMoving = ref(false)
+
+async function executeMoveMedia(payload: { path: string; directory: string }, updateReferences: boolean) {
+  mediaPending.value = true
+  mediaMoving.value = true
+  mediaError.value = ''
+  try {
+    const result = await api.moveMedia(
+      mediaDestination.value,
+      payload.path,
+      payload.directory,
+      updateReferences,
+    )
+    mediaMoveOpen.value = false
+    mediaMoveTarget.value = null
+    await refreshMedia()
+    if (
+      result.updatedDocuments?.length &&
+      selectedPath.value &&
+      result.updatedDocuments.includes(selectedPath.value) &&
+      !isDirty.value
+    ) {
+      const refreshed = await api.getDocument(selectedPath.value)
+      content.value = refreshed.content
+      originalContent.value = refreshed.content
+      previewContent.value = refreshed.content
+      documentVersion.value = refreshed.version ?? ''
+      fmVersion.value++
+    }
+  } catch (cause) {
+    mediaError.value = contentDashboardErrorMessage(cause)
+  } finally {
+    mediaPending.value = false
+    mediaMoving.value = false
+  }
+}
+
+async function moveMediaFile(payload: { path: string; directory: string }) {
+  const file = mediaFiles.value.find((entry) => entry.path === payload.path)
+  if (!file) {
+    await executeMoveMedia(payload, false)
+    return
+  }
+  mediaMoveTarget.value = payload
+  mediaMoveRefs.value = []
+  mediaMoveChecking.value = true
+  try {
+    const { references } = await api.mediaReferences(file.url, file.path)
+    mediaMoveChecking.value = false
+    if (!references.length) {
+      mediaMoveTarget.value = null
+      await executeMoveMedia(payload, false)
+      return
+    }
+    mediaMoveRefs.value = references
+    mediaMoveOpen.value = true
+  } catch {
+    mediaMoveChecking.value = false
+    mediaMoveTarget.value = null
+    await executeMoveMedia(payload, false)
+  }
+}
+
+async function uploadMediaFiles(files: File[], insertAfter = false, directory?: string) {
   if (!files.length) return
   mediaPending.value = true
   mediaError.value = ''
   let failure = ''
   let lastUploaded: ContentMediaFile | null = null
+  const targetDir = directory ?? mediaCurrentDir.value
   for (const file of files) {
     try {
       const uploaded = await api.uploadMedia(file, {
         destination: mediaDestination.value,
-        directory: mediaFolder.value.trim(),
+        directory: targetDir,
       })
       lastUploaded = {
         path: uploaded.path,
@@ -1313,19 +1521,6 @@ async function uploadMediaFiles(files: File[], insertAfter = false) {
   if (insertAfter && lastUploaded && canInsertMedia.value) {
     insertMedia(lastUploaded)
   }
-}
-
-async function onMediaPicked(event: Event, insertAfter = false) {
-  const input = event.target as HTMLInputElement
-  const files = [...(input.files ?? [])]
-  input.value = ''
-  await uploadMediaFiles(files, insertAfter)
-}
-
-function onMediaModalDrop(event: DragEvent) {
-  mediaDragOver.value = false
-  const files = [...(event.dataTransfer?.files ?? [])]
-  if (files.length) void uploadMediaFiles(files, false)
 }
 
 async function copyMediaUrl(file: ContentMediaFile) {
@@ -1557,7 +1752,7 @@ async function logout() {
 
 <template>
   <AdminShell>
-    <UDashboardGroup storage="local">
+    <UDashboardGroup>
       <UDashboardSidebar
         v-model:open="sidebarOpen"
         collapsible
@@ -1574,7 +1769,7 @@ async function logout() {
             </span>
             <span v-if="!collapsed" class="flex flex-col leading-none">
               <span class="text-sm font-semibold tracking-tight">Content dashboard</span>
-              <span class="mt-0.5 font-mono text-[10px] tracking-wider text-muted uppercase">content directory</span>
+              <span class="mt-0.5 text-[11px] text-muted">Content directory</span>
             </span>
           </NuxtLink>
         </template>
@@ -1586,11 +1781,14 @@ async function logout() {
             :meta="documentMetas"
             :selected="selectedPath"
             :selected-folder="selectedFolder"
+            :media-active="mediaPageOpen"
             :types="pageTypes"
             :loading="documentsStatus === 'pending'"
             :collapsed="collapsed"
             @select="selectDocument"
             @select-folder="selectFolder"
+            @select-media="openMediaPage"
+            @create="openCreate"
           />
         </template>
 
@@ -1610,13 +1808,13 @@ async function logout() {
       <UDashboardPanel id="content-editor" :ui="{ body: 'p-0 sm:p-0 gap-0 overflow-hidden' }">
         <template #header>
           <UDashboardNavbar
-            :title="selectedPath ?? (selectedFolder !== null ? (selectedFolder || 'Root folder') : 'Content dashboard')"
+            :title="mediaPageOpen ? 'Media library' : (selectedPath ?? (selectedFolder !== null ? (selectedFolder || 'Root folder') : 'Content dashboard'))"
             :ui="{ left: 'min-w-0 flex-1', title: 'truncate', right: 'gap-1.5' }"
           >
             <template #leading>
               <UDashboardSidebarCollapse />
             </template>
-            <template v-if="selectedPath" #trailing>
+            <template v-if="selectedPath && !mediaPageOpen" #trailing>
               <UBadge
                 v-if="isDirty"
                 color="warning"
@@ -1651,7 +1849,7 @@ async function logout() {
                 :ui="{ label: 'hidden sm:inline' }"
                 @click="openCreate"
               />
-              <template v-if="selectedPath">
+              <template v-if="selectedPath && !mediaPageOpen">
                 <UButton
                   v-if="isDraft !== null"
                   :icon="isDraft ? 'i-lucide-eye-off' : 'i-lucide-eye'"
@@ -1712,7 +1910,7 @@ async function logout() {
                   </template>
                 </UPopover>
               </template>
-              <UDropdownMenu :items="documentMenuItems" :content="{ align: 'end' }">
+              <UDropdownMenu v-if="selectedPath && !mediaPageOpen" :items="documentMenuItems" :content="{ align: 'end' }">
                 <UButton
                   icon="i-lucide-ellipsis-vertical"
                   color="neutral"
@@ -1730,7 +1928,7 @@ async function logout() {
             </template>
           </UDashboardNavbar>
 
-          <UDashboardToolbar v-if="selectedPath" :ui="{ root: 'min-h-10 py-1.5', left: 'flex-wrap gap-1', right: 'gap-1.5' }">
+          <UDashboardToolbar v-if="selectedPath && !mediaPageOpen" :ui="{ root: 'min-h-10 py-1.5', left: 'flex-wrap gap-1', right: 'gap-1.5' }">
             <template #left>
               <UButton
                 v-for="tab of ([
@@ -1774,6 +1972,7 @@ async function logout() {
                 v-model:query="paletteQuery"
                 :components="scopedPalette"
                 :documents="documents?.documents ?? []"
+                :frontmatter-keys="frontmatterKeys"
                 :enabled="isMarkdown"
                 :picking="mediaPicking"
                 @insert="insertSnippet"
@@ -1784,8 +1983,37 @@ async function logout() {
         </template>
 
         <template #body>
+          <!-- Dedicated Media library workspace (Overview -> Media library) -->
+          <div v-if="mediaPageOpen" id="content-dashboard-main" class="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <AdminMediaLibrary
+              v-model:current-dir="mediaCurrentDir"
+              mode="page"
+              :files="mediaFiles"
+              :directories="mediaDirectories"
+              :destinations="mediaDestinations"
+              :destination="mediaDestination"
+              :max-size="mediaMaxSize"
+              :truncated="mediaTruncated"
+              :pending="mediaPending"
+              :creating-folder="creatingMediaFolder"
+              :error="mediaError"
+              :copied-url="copiedMediaUrl"
+              :has-storage-settings="Boolean(storageSettingsDoc)"
+              @select-destination="selectMediaDestination"
+              @create-folder="createMediaFolder"
+              @rename-folder="renameMediaFolder"
+              @delete-folder="deleteMediaFolder"
+              @move-file="moveMediaFile"
+              @upload="({ files, insertAfter, directory }) => uploadMediaFiles(files, insertAfter, directory)"
+              @copy-url="copyMediaUrl"
+              @delete="promptDeleteMedia"
+              @open-storage-settings="openStorageSettingsFromMedia"
+              @open-document="selectDocument"
+            />
+          </div>
+
           <!-- Folder collection overview (Kirby-style) -->
-          <div v-if="!selectedPath && selectedFolder !== null" id="content-dashboard-main" class="min-h-0 flex-1 overflow-auto">
+          <div v-else-if="!selectedPath && selectedFolder !== null" id="content-dashboard-main" class="min-h-0 flex-1 overflow-auto">
             <AdminCollectionView
               :folder="selectedFolder"
               :items="folderItems"
@@ -1807,7 +2035,7 @@ async function logout() {
               :actions="[{ icon: 'i-lucide-plus', label: 'New document', color: 'neutral', variant: 'outline', size: 'sm', onClick: openCreate }]"
             >
               <template #footer>
-                <p class="font-mono text-[11px] tracking-wider text-dimmed uppercase">
+                <p class="text-xs text-dimmed tabular-nums">
                   {{ documentCount }} files indexed
                 </p>
                 <AdminSaveStatus v-if="saveResult || error" class="mt-4 w-full max-w-md text-left" :result="saveResult" :error="error" />
@@ -1866,6 +2094,7 @@ async function logout() {
                 :components="scopedPalette"
                 :components-scoped="isComponentsScoped"
                 :documents="documents?.documents ?? []"
+                :frontmatter-keys="frontmatterKeys"
                 :collection="schema?.collection ?? null"
                 :schema="schema?.fields ?? {}"
                 :fm-version="fmVersion"
@@ -1881,11 +2110,11 @@ async function logout() {
               />
               <footer class="flex items-center justify-between gap-3 border-t border-default px-4 py-2">
                 <AdminSaveStatus v-if="saveResult || error" id="save-status" :result="saveResult" :error="error" class="min-w-0 flex-1" />
-                <p v-else-if="uploading" class="flex items-center gap-1.5 font-mono text-[11px] text-dimmed whitespace-nowrap" role="status">
-                  <UIcon name="i-lucide-loader-circle" class="size-3 animate-spin" aria-hidden="true" />
+                <p v-else-if="uploading" class="flex items-center gap-1.5 text-[11px] text-dimmed whitespace-nowrap tabular-nums" role="status">
+                  <UIcon name="i-lucide-loader-circle" class="size-3 motion-safe:animate-spin" aria-hidden="true" />
                   Uploading {{ uploading }} {{ uploading === 1 ? 'image' : 'images' }}…
                 </p>
-                <div v-else id="save-status" class="flex min-w-0 items-center gap-3 overflow-hidden font-mono text-[11px] text-dimmed whitespace-nowrap">
+                <div v-else id="save-status" class="flex min-w-0 items-center gap-3 overflow-hidden text-[11px] text-dimmed whitespace-nowrap tabular-nums">
                   <span class="hidden items-center gap-1 sm:inline-flex">
                     <UKbd value="meta" size="sm" /><UKbd value="S" size="sm" />
                     <span class="ml-0.5">save</span>
@@ -1893,7 +2122,7 @@ async function logout() {
                   <span>{{ content.length.toLocaleString() }} chars</span>
                   <span>{{ content.split('\n').length }} lines</span>
                 </div>
-                <span class="font-mono text-[11px] text-dimmed">{{ editableType.label }}</span>
+                <span class="text-[11px] text-dimmed">{{ editableType.label }}</span>
               </footer>
             </div>
 
@@ -1949,7 +2178,7 @@ async function logout() {
                   role="status"
                   class="border-b border-default px-4 py-2"
                 >
-                  <p class="mb-1 font-mono text-[10px] tracking-wider text-warning uppercase">
+                  <p class="mb-1 text-xs font-medium text-warning">
                     Markdown checks
                   </p>
                   <ul class="space-y-0.5">
@@ -1959,7 +2188,7 @@ async function logout() {
                         class="text-left text-xs text-muted hover:text-default"
                         @click="focusLine(problem.line)"
                       >
-                        <span class="font-mono text-dimmed">Line {{ problem.line }}</span>
+                        <span class="text-dimmed tabular-nums">Line {{ problem.line }}</span>
                         {{ problem.message }}
                       </button>
                     </li>
@@ -1985,15 +2214,15 @@ async function logout() {
                   @keydown.meta.s.prevent="saveDocument()"
                 />
                 <div v-if="loadingDocument" class="absolute inset-0 grid place-items-center bg-default/60">
-                  <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin text-muted" aria-hidden="true" />
+                  <UIcon name="i-lucide-loader-circle" class="size-5 motion-safe:animate-spin text-muted" aria-hidden="true" />
                 </div>
                 <footer class="flex items-center justify-between gap-3 border-t border-default px-4 py-2">
                   <AdminSaveStatus v-if="saveResult || error" id="save-status" :result="saveResult" :error="error" class="min-w-0 flex-1" />
-                  <p v-else-if="uploading" class="flex items-center gap-1.5 font-mono text-[11px] text-dimmed whitespace-nowrap" role="status">
-                    <UIcon name="i-lucide-loader-circle" class="size-3 animate-spin" aria-hidden="true" />
+                  <p v-else-if="uploading" class="flex items-center gap-1.5 text-[11px] text-dimmed whitespace-nowrap tabular-nums" role="status">
+                    <UIcon name="i-lucide-loader-circle" class="size-3 motion-safe:animate-spin" aria-hidden="true" />
                     Uploading {{ uploading }} {{ uploading === 1 ? 'image' : 'images' }}…
                   </p>
-                  <div v-else id="save-status" class="flex min-w-0 items-center gap-3 overflow-hidden font-mono text-[11px] text-dimmed whitespace-nowrap">
+                  <div v-else id="save-status" class="flex min-w-0 items-center gap-3 overflow-hidden text-[11px] text-dimmed whitespace-nowrap tabular-nums">
                     <span class="hidden items-center gap-1 sm:inline-flex">
                       <UKbd value="meta" size="sm" /><UKbd value="S" size="sm" />
                       <span class="ml-0.5">save</span>
@@ -2064,7 +2293,7 @@ async function logout() {
       <template #body>
         <div class="space-y-3">
           <p v-if="mediaDeleteChecking" class="flex items-center gap-2 text-sm text-muted">
-            <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
+            <UIcon name="i-lucide-loader-circle" class="size-4 motion-safe:animate-spin" aria-hidden="true" />
             Checking if any documents reference this file…
           </p>
           <UAlert
@@ -2111,20 +2340,85 @@ async function logout() {
       @reset="resetEditableType"
     />
 
+    <!-- Media move reference check modal -->
+    <UModal
+      v-model:open="mediaMoveOpen"
+      title="Update links to moved file?"
+      :description="mediaMoveTarget?.path"
+    >
+      <template #body>
+        <div class="space-y-3">
+          <UAlert
+            color="warning"
+            variant="soft"
+            icon="i-lucide-triangle-alert"
+            :title="`Referenced in ${mediaMoveRefs.length} ${mediaMoveRefs.length === 1 ? 'document' : 'documents'}`"
+            description="Moving this asset changes its public URL. You can automatically update the links in those documents or move only the file."
+          />
+          <ul class="max-h-36 space-y-1 overflow-auto rounded-md border border-default bg-elevated/40 p-2 font-mono text-xs text-muted">
+            <li v-for="refPath in mediaMoveRefs" :key="refPath">{{ refPath }}</li>
+          </ul>
+        </div>
+      </template>
+      <template #footer>
+        <div class="flex w-full flex-wrap justify-end gap-2">
+          <UButton label="Cancel" color="neutral" variant="ghost" @click="mediaMoveOpen = false; mediaMoveTarget = null" />
+          <UButton
+            label="Move without updating"
+            color="neutral"
+            variant="outline"
+            :loading="mediaMoving"
+            @click="mediaMoveTarget && executeMoveMedia(mediaMoveTarget, false)"
+          />
+          <UButton
+            label="Move & update links"
+            :loading="mediaMoving"
+            @click="mediaMoveTarget && executeMoveMedia(mediaMoveTarget, true)"
+          />
+        </div>
+      </template>
+    </UModal>
+
     <!-- Create -->
-    <UModal v-model:open="createOpen" title="New page" description="Create a file in the content directory.">
+    <UModal v-model:open="createOpen" title="New page" description="Create a root page or organise content inside an existing or new folder.">
       <template #body>
         <form id="create-document-form" class="space-y-3" @submit.prevent="createDocument">
           <UFormField label="Title" name="title">
             <UInput v-model="createTitle" placeholder="My new page" autocomplete="off" class="w-full" autofocus />
           </UFormField>
-          <UFormField label="Template" name="template">
-            <USelect v-model="createTemplate" :items="templateOptions" class="w-full" />
+          <div class="grid gap-3 sm:grid-cols-2">
+            <UFormField label="Template" name="template">
+              <USelect v-model="createTemplate" :items="templateOptions" class="w-full" />
+            </UFormField>
+            <UFormField label="Location" name="location">
+              <USelect
+                v-model="createLocation"
+                :items="locationOptions"
+                class="w-full"
+                @update:model-value="createLocationTouched = true"
+              />
+            </UFormField>
+          </div>
+          <UFormField
+            v-if="createLocation === NEW_FOLDER_LOCATION"
+            label="New folder name"
+            name="newFolder"
+            hint="Spaces become hyphens"
+            required
+          >
+            <UInput
+              v-model="createNewFolder"
+              placeholder="e.g. Projects or Case Studies"
+              autocomplete="off"
+              class="w-full"
+            />
           </UFormField>
           <UFormField label="File path" name="path" hint=".md .mdx .json .yml .yaml" required>
-            <UInput v-model="createPath" placeholder="pages/my-new-page.md" autocomplete="off" class="w-full" @input="createPathTouched = true" />
+            <UInput v-model="createPath" placeholder="new.md" autocomplete="off" class="w-full font-mono text-xs" @input="createPathTouched = true" />
           </UFormField>
-          <p class="text-xs text-muted">Templates add starter content; the path is a suggestion you can edit.</p>
+          <p v-if="createUrlPreview" class="text-xs text-muted">
+            Public URL: <span class="rounded bg-elevated px-1 py-0.5 font-mono text-highlighted">{{ createUrlPreview }}</span>
+          </p>
         </form>
       </template>
       <template #footer>
@@ -2214,151 +2508,32 @@ async function logout() {
           </div>
         </form>
 
-        <div
+        <AdminMediaLibrary
           v-else
-          class="space-y-3"
-          @dragover.prevent="mediaDragOver = true"
-          @dragleave.prevent="mediaDragOver = false"
-          @drop.prevent="onMediaModalDrop"
-        >
-          <!-- Storage destination switcher: Server (default), R2, S3 -->
-          <div v-if="mediaDestinations.length > 1" class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-default bg-elevated/40 p-2">
-            <div class="flex flex-wrap items-center gap-1.5">
-              <span class="px-1.5 font-mono text-[10px] tracking-wider text-dimmed uppercase">Storage</span>
-              <UFieldGroup size="xs">
-                <UButton
-                  v-for="dest in mediaDestinations"
-                  :key="dest.id"
-                  :icon="destinationIcon(dest)"
-                  :label="dest.default ? `${dest.label} (default)` : dest.label"
-                  size="xs"
-                  :color="mediaDestination === dest.id ? 'primary' : 'neutral'"
-                  :variant="mediaDestination === dest.id ? 'soft' : 'outline'"
-                  :aria-pressed="mediaDestination === dest.id"
-                  @click="selectMediaDestination(dest.id)"
-                />
-              </UFieldGroup>
-            </div>
-            <span v-if="activeMediaDestinationInfo" class="font-mono text-[10px] text-dimmed">
-              {{ activeMediaDestinationInfo.driver === 'local' ? 'Saved on server · committed to Git' : 'Object storage · external CDN URL' }}
-            </span>
-          </div>
-
-          <UAlert v-if="mediaError" color="error" variant="soft" icon="i-lucide-triangle-alert" :title="mediaError" class="[overflow-wrap:anywhere]" />
-
-          <div class="flex flex-wrap items-center gap-2">
-            <input ref="mediaInput" type="file" multiple class="hidden" @change="(event) => onMediaPicked(event, false)">
-            <input ref="mediaInsertInput" type="file" class="hidden" @change="(event) => onMediaPicked(event, true)">
-            <UButton
-              v-if="canInsertMedia"
-              icon="i-lucide-image-plus"
-              :label="mediaPick ? 'Upload & use' : 'Upload & insert'"
-              size="sm"
-              :loading="mediaPending"
-              @click="mediaInsertInput?.click()"
-            />
-            <UButton
-              icon="i-lucide-upload"
-              label="Upload files"
-              size="sm"
-              :color="canInsertMedia ? 'neutral' : 'primary'"
-              :variant="canInsertMedia ? 'outline' : 'solid'"
-              :loading="mediaPending"
-              @click="mediaInput?.click()"
-            />
-            <UInput
-              v-model="mediaFolder"
-              placeholder="Folder (optional)"
-              size="sm"
-              class="w-40"
-              aria-label="Folder inside the destination"
-              autocomplete="off"
-            />
-            <UInput
-              v-model="mediaSearch"
-              icon="i-lucide-search"
-              placeholder="Filter files…"
-              size="sm"
-              class="ms-auto w-48"
-              aria-label="Filter media files"
-              autocomplete="off"
-            />
-          </div>
-
-          <div
-            class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed px-3 py-2 text-xs transition-colors"
-            :class="mediaDragOver ? 'border-primary bg-primary/5 text-highlighted' : 'border-default text-muted'"
-          >
-            <span class="flex items-center gap-1.5">
-              <UIcon name="i-lucide-cloud-upload" class="size-3.5 shrink-0" aria-hidden="true" />
-              Drop files anywhere here to upload to <strong>{{ activeMediaDestinationInfo?.label ?? 'Server' }}</strong><template v-if="mediaMaxSize"> · up to {{ formatBytes(mediaMaxSize) }} each</template>.
-            </span>
-            <span v-if="mediaFiles.length" class="font-mono text-[11px] text-dimmed">
-              {{ mediaCountLabel }}
-            </span>
-          </div>
-
-          <p v-if="mediaPending" class="flex items-center gap-2 py-6 text-sm text-muted">
-            <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
-            Loading media…
-          </p>
-          <div v-else-if="!mediaFiles.length" class="flex flex-col items-center gap-1.5 py-10 text-center">
-            <UIcon name="i-lucide-image-plus" class="size-8 text-dimmed" aria-hidden="true" />
-            <p class="text-sm font-medium text-highlighted">No media files here yet</p>
-            <p class="text-xs text-muted">Upload or drag files here to use them in your posts and pages.</p>
-          </div>
-          <p v-else-if="!mediaFiltered.length" class="py-8 text-center text-sm text-muted">
-            No files match “{{ mediaSearch }}”.
-          </p>
-          <ul v-else class="grid max-h-[48dvh] grid-cols-2 gap-3 overflow-auto pe-1 sm:grid-cols-3 lg:grid-cols-4">
-            <li
-              v-for="file in mediaFiltered"
-              :key="file.path"
-              class="group flex flex-col overflow-hidden rounded-lg border border-default bg-default"
-            >
-              <button
-                type="button"
-                class="relative block aspect-[4/3] w-full overflow-hidden bg-elevated text-muted disabled:cursor-not-allowed disabled:opacity-60"
-                :aria-label="`${mediaPick ? 'Use' : 'Insert'} ${fileName(file.path)}`"
-                :disabled="!canInsertMedia"
-                :title="file.path"
-                @click="insertMedia(file)"
-              >
-                <img v-if="isImagePath(file.path)" :src="file.url" alt="" loading="lazy" class="size-full object-cover">
-                <span v-else class="flex size-full flex-col items-center justify-center gap-1.5">
-                  <UIcon :name="assetIcon(file.path)" class="size-8" aria-hidden="true" />
-                  <span class="font-mono text-[10px] tracking-wider text-dimmed uppercase">{{ fileExtension(file.path) || 'file' }}</span>
-                </span>
-                <span v-if="canInsertMedia" class="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-inverted/80 px-2 py-1 text-[11px] font-medium text-inverted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-                  <UIcon :name="mediaPick ? 'i-lucide-corner-down-left' : 'i-lucide-plus'" class="size-3" aria-hidden="true" />
-                  {{ mediaPick ? 'Use' : 'Insert into post' }}
-                </span>
-              </button>
-              <div class="flex items-center gap-0.5 px-2 py-1.5">
-                <div class="min-w-0 flex-1">
-                  <p class="truncate font-mono text-[11px]" :title="file.path">{{ fileName(file.path) }}</p>
-                  <p class="truncate text-[10px] text-dimmed">
-                    <template v-if="file.path.includes('/')">{{ file.path.slice(0, file.path.lastIndexOf('/')) }} · </template>{{ formatBytes(file.size) }}
-                  </p>
-                </div>
-                <UTooltip :text="copiedMediaUrl === file.url ? 'Copied URL' : 'Copy URL'">
-                  <UButton
-                    :icon="copiedMediaUrl === file.url ? 'i-lucide-check' : 'i-lucide-link'"
-                    size="xs"
-                    :color="copiedMediaUrl === file.url ? 'success' : 'neutral'"
-                    variant="ghost"
-                    :aria-label="`Copy URL for ${file.path}`"
-                    @click="copyMediaUrl(file)"
-                  />
-                </UTooltip>
-                <UTooltip text="Delete file">
-                  <UButton icon="i-lucide-trash-2" size="xs" color="error" variant="ghost" :aria-label="`Delete ${file.path}`" @click="promptDeleteMedia(file)" />
-                </UTooltip>
-              </div>
-            </li>
-          </ul>
-          <p v-if="mediaTruncated" class="text-xs text-muted">Only the first 10,000 files are listed.</p>
-        </div>
+          v-model:current-dir="mediaCurrentDir"
+          mode="picker"
+          :files="mediaFiles"
+          :directories="mediaDirectories"
+          :destinations="mediaDestinations"
+          :destination="mediaDestination"
+          :max-size="mediaMaxSize"
+          :truncated="mediaTruncated"
+          :pending="mediaPending"
+          :creating-folder="creatingMediaFolder"
+          :error="mediaError"
+          :can-insert="canInsertMedia"
+          :picking="mediaPicking"
+          :copied-url="copiedMediaUrl"
+          @select-destination="selectMediaDestination"
+          @create-folder="createMediaFolder"
+          @rename-folder="renameMediaFolder"
+          @delete-folder="deleteMediaFolder"
+          @move-file="moveMediaFile"
+          @upload="({ files, insertAfter, directory }) => uploadMediaFiles(files, insertAfter, directory)"
+          @insert="insertMedia"
+          @copy-url="copyMediaUrl"
+          @delete="promptDeleteMedia"
+        />
       </template>
     </UModal>
 

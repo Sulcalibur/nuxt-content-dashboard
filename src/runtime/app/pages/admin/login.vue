@@ -74,7 +74,7 @@ async function onSubmit({ data }: FormSubmitEvent<{ password: string }>) {
           description="One shared password protects this dashboard."
           icon="i-lucide-lock-keyhole"
           :as="{ title: 'h1' }"
-          :submit="{ label: 'Enter dashboard', block: true }"
+          :submit="{ label: 'Enter dashboard', block: true, color: 'neutral' }"
           :loading="pending"
           @submit="onSubmit"
         >
