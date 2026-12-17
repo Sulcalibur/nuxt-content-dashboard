@@ -1,7 +1,6 @@
 ---
 title: The Big Payback
-description: As a web/app designer and developer, I am a clichéd type. At times a joke if you will. I understand this as I sit in the local coffee shop with my Macbook drinking my flat white with "hipster" hair, thick rimmed glasses and red trousers.
-date: 2016-09-04
+description: As a web/app designer and developer, I am a clichéd type. At times a joke if you will. I understand this as I sit in the local coffee shop with my Macbook drinking my flat white with "hipster" hair.
 categories:
   - personal
 tags: []
@@ -9,6 +8,7 @@ draft: false
 postType: pinned
 colorMode: both
 cover: https://pub-b88791fe092f42a996185cda95dd261e.r2.dev/test-images/naming%20folder/books.jpg
+date: 2016-09-04
 ---
 As a web/app designer and developer, I am a clichéd type. At times a joke if you will. I understand this as I sit in the local coffee shop with my Macbook drinking my flat white with "hipster" hair, thick rimmed glasses and red trousers. I know what I am and I'm comfortable with that. Over the years I have been expected to rise to this type and be like my peers. Latest MacBooks, iPads, iPhones, Moleskine pads and all the other typical cruft. Again, I'm cool with that, I like that stuff, I do. The trouble is, what if you are in that group but your income isn't reflective of it.
 
