@@ -1,7 +1,7 @@
 ---
 title: Test Blog Post
 date: 2026-12-17
-draft: true
+draft: false
 categories: []
 tags: []
 ---
