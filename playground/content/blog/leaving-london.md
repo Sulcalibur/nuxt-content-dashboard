@@ -10,9 +10,8 @@ cover: https://cms.sulcalibur.com/assets/2bebb9be-c452-491c-8cc1-259bade11c77
 postType: popular
 colorMode: dark
 bgColor: '#143352'
-textColor: '#FFFFFF'
+textColor: 'neutral'
 ---
-
 **From London to Peterborough: A Family’s Journey**
 
 I was born in North London and grew up there apart from a few times when I moved about 10 minutes drive away from my hometown and just past the M25. Other than that I have always considered myself a Londoner born and bred. I had worked various jobs in and around Central London and even participated in the endurance test every morning and evening, five days a week that is known to most as the commute to work. Nothing will infuriate you more than London trains and the quest to squeeze as many people into them.
