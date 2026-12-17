@@ -6,13 +6,12 @@ categories:
   - design
 tags: []
 draft: false
-cover: https://cms.sulcalibur.com/assets/1502a400-e88a-4435-b10b-6e365d2ca817
+cover: https://pub-b88791fe092f42a996185cda95dd261e.r2.dev/test-images/58383.jpg
 postType: normal
 colorMode: light
 bgColor: '#FFFFFF'
 textColor: '#3F4669'
 ---
-
 I recently purchased a wonderful iPad Pro 10.5" along with the Apple Pencil. With any large purchase I make, I always feel the need to justify why and also push to make it a worthwhile expenditure. My reasoning was simply to get myself back into illustration and painting. I use pens, paints and pads occasionally at the moment but wanted something a little more digital. This was because I wanted to take my web design and development skill set into a more niche and personal area. I have been feeling for some time now that most web design has become stale and distant from its users.
 
 ![Bewitched](https://pub-b88791fe092f42a996185cda95dd261e.r2.dev/test-images/bewitched.jpg)
