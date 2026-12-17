@@ -27,7 +27,7 @@ Just some more text.
 > Just a quick quote about something
 
 ## Heading
-```ts
+```
 aksdjaasdasdaasdasdasdasdasdas
 ```
 
