@@ -9,6 +9,13 @@ import {
   encodeDragPayload,
   type DragPayload,
 } from '../utils/drag'
+import {
+  CURATED_ICONS,
+  internalRoutesFromDocuments,
+  isIconProp,
+  isLinkProp,
+  suggestInternalPages,
+} from '../utils/component-pickers'
 
 /**
  * The insert palette: the host's content components (with a small form for
@@ -18,6 +25,8 @@ import {
  */
 const props = defineProps<{
   components: PaletteComponent[]
+  /** All content document paths, used to offer internal site pages in link props. */
+  documents?: string[]
   /** False for documents that are not Markdown. */
   enabled: boolean
   /** True while the media library is open for one of this palette's fields. */
@@ -35,9 +44,24 @@ const query = defineModel<string>('query', { required: true })
 const selected = ref<PaletteComponent | null>(null)
 const values = ref<Record<string, PaletteValue>>({})
 const slotValues = ref<Record<string, string>>({})
+const activeIndex = ref(0)
+const pageQuery = ref('')
+const iconQuery = ref('')
+const openPicker = ref<string | null>(null)
+const focusedLinkProp = ref<string | null>(null)
+const linkActiveIndex = ref(0)
 
 watch(open, (value) => {
-  if (!value) selected.value = null
+  if (!value) {
+    selected.value = null
+    openPicker.value = null
+    focusedLinkProp.value = null
+  }
+  activeIndex.value = 0
+})
+
+watch(query, () => {
+  activeIndex.value = 0
 })
 
 const needle = computed(() => query.value.trim().toLowerCase())
@@ -60,6 +84,30 @@ const snippets = computed(() =>
   ),
 )
 
+const internalPages = computed(() => internalRoutesFromDocuments(props.documents ?? []))
+
+const filteredPages = computed(() => {
+  const q = pageQuery.value.trim().toLowerCase()
+  if (!q) return internalPages.value
+  return internalPages.value.filter((page) =>
+    `${page.label} ${page.route} ${page.group}`.toLowerCase().includes(q),
+  )
+})
+
+const filteredIcons = computed(() => {
+  const q = iconQuery.value.trim().toLowerCase()
+  if (!q) return CURATED_ICONS
+  return CURATED_ICONS.filter((item) =>
+    `${item.label} ${item.name}`.toLowerCase().includes(q),
+  )
+})
+
+const previewMarkdown = computed(() =>
+  selected.value
+    ? componentBlock(selected.value, values.value, slotValues.value).text
+    : '',
+)
+
 /** Required props with no value yet. */
 const missing = computed(
   () =>
@@ -76,6 +124,38 @@ function insertText(payload: { text: string; caret: number }) {
   open.value = false
 }
 
+function linkSuggestions(propName: string) {
+  if (focusedLinkProp.value !== propName || openPicker.value === `page:${propName}`) return []
+  return suggestInternalPages(internalPages.value, values.value[propName])
+}
+
+function selectSuggestedPage(propName: string, route: string) {
+  values.value[propName] = route
+  focusedLinkProp.value = null
+  linkActiveIndex.value = 0
+}
+
+function onLinkKeydown(event: KeyboardEvent, propName: string) {
+  const matches = linkSuggestions(propName)
+  if (!matches.length) return
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    linkActiveIndex.value = (linkActiveIndex.value + 1) % matches.length
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    linkActiveIndex.value = (linkActiveIndex.value - 1 + matches.length) % matches.length
+  } else if (event.key === 'Enter') {
+    const chosen = matches[Math.min(linkActiveIndex.value, matches.length - 1)]
+    if (chosen) {
+      event.preventDefault()
+      selectSuggestedPage(propName, chosen.route)
+    }
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    focusedLinkProp.value = null
+  }
+}
+
 function choose(entry: PaletteComponent) {
   // Nothing to ask: insert the block straight away.
   if (!entry.props.length && !entry.slots.length) {
@@ -83,6 +163,11 @@ function choose(entry: PaletteComponent) {
     return
   }
   selected.value = entry
+  openPicker.value = null
+  focusedLinkProp.value = null
+  linkActiveIndex.value = 0
+  pageQuery.value = ''
+  iconQuery.value = ''
   values.value = Object.fromEntries(
     entry.props.map((prop) => [
       prop.name,
@@ -134,12 +219,40 @@ function dragSnippet(event: DragEvent, snippet: PaletteSnippet) {
   )
 }
 
+const totalItems = computed(() => components.value.length + snippets.value.length)
+
+function moveSelection(delta: number) {
+  if (!totalItems.value || selected.value) return
+  activeIndex.value = (activeIndex.value + delta + totalItems.value) % totalItems.value
+}
+
+function confirmSelection(): boolean {
+  if (selected.value || !totalItems.value) return false
+  const index = Math.max(0, Math.min(activeIndex.value, totalItems.value - 1))
+  if (index < components.value.length) {
+    const entry = components.value[index]
+    if (entry) {
+      choose(entry)
+      return true
+    }
+    return false
+  }
+  const snippet = snippets.value[index - components.value.length]
+  if (snippet) {
+    insertSnippet(snippet)
+    return true
+  }
+  return false
+}
+
 defineExpose({
   /** Opens the form for a component, or inserts it when it needs no values. */
   chooseByName(name: string) {
     const entry = props.components.find((item) => item.name === name)
     if (entry) choose(entry)
   },
+  moveSelection,
+  confirmSelection,
 })
 </script>
 
@@ -172,8 +285,16 @@ defineExpose({
             />
             <span class="font-mono text-xs">::{{ selected.name }}</span>
           </div>
+          <div class="mb-2.5 overflow-hidden rounded-lg border border-default bg-default">
+            <div class="flex items-center justify-between border-b border-default bg-elevated/40 px-2.5 py-1">
+              <span class="font-mono text-[10px] tracking-wider text-dimmed uppercase">Live preview</span>
+            </div>
+            <div class="pointer-events-none max-h-40 overflow-auto">
+              <AdminPreviewMdc :content="previewMarkdown" mode="site" wrapper-class="!p-3 [&>*]:!my-0" />
+            </div>
+          </div>
           <form
-            class="max-h-[50dvh] space-y-3 overflow-auto px-1"
+            class="max-h-[45dvh] space-y-3 overflow-auto px-1"
             @submit.prevent="insert(selected)"
           >
             <UFormField
@@ -189,7 +310,7 @@ defineExpose({
                 class="w-full"
               />
               <USwitch v-else-if="prop.type === 'boolean'" v-model="values[prop.name]" />
-              <div v-else-if="prop.type === 'image'" class="flex gap-1">
+              <UFieldGroup v-else-if="prop.type === 'image'" class="w-full">
                 <UInput
                   v-model="values[prop.name]"
                   placeholder="/uploads/photo.jpg"
@@ -198,13 +319,12 @@ defineExpose({
                 <UButton
                   icon="i-lucide-image"
                   label="Choose"
-                  size="sm"
                   color="neutral"
                   variant="outline"
                   class="shrink-0"
                   @click="emit('pick-image', (url: string) => (values[prop.name] = url))"
                 />
-              </div>
+              </UFieldGroup>
               <UTextarea
                 v-else-if="prop.type === 'json'"
                 v-model="values[prop.name]"
@@ -212,6 +332,122 @@ defineExpose({
                 placeholder='["one", "two"]'
                 class="w-full font-mono text-xs"
               />
+              <div v-else-if="isLinkProp(prop.name)" class="relative space-y-1.5">
+                <UFieldGroup class="w-full">
+                  <UInput
+                    v-model="values[prop.name]"
+                    placeholder="/blog or https://…"
+                    class="w-full"
+                    autocomplete="off"
+                    @focus="focusedLinkProp = prop.name; linkActiveIndex = 0"
+                    @blur="focusedLinkProp === prop.name && (focusedLinkProp = null)"
+                    @input="focusedLinkProp = prop.name; linkActiveIndex = 0"
+                    @keydown="onLinkKeydown($event, prop.name)"
+                  />
+                  <UButton
+                    icon="i-lucide-file-search"
+                    color="neutral"
+                    variant="outline"
+                    aria-label="Choose an internal page"
+                    :aria-expanded="openPicker === `page:${prop.name}`"
+                    @click="openPicker = openPicker === `page:${prop.name}` ? null : `page:${prop.name}`; pageQuery = ''; focusedLinkProp = null"
+                  />
+                </UFieldGroup>
+                <div
+                  v-if="linkSuggestions(prop.name).length"
+                  class="space-y-0.5 rounded-md border border-default bg-default p-1 shadow-md"
+                >
+                  <button
+                    v-for="(page, index) in linkSuggestions(prop.name)"
+                    :key="page.route"
+                    type="button"
+                    class="flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left hover:bg-elevated"
+                    :class="index === linkActiveIndex ? 'bg-elevated text-highlighted' : ''"
+                    @mousedown.prevent="selectSuggestedPage(prop.name, page.route)"
+                    @mouseenter="linkActiveIndex = index"
+                  >
+                    <span class="truncate text-xs text-highlighted">{{ page.label }}</span>
+                    <span class="shrink-0 font-mono text-[10px] text-dimmed">{{ page.route }}</span>
+                  </button>
+                </div>
+                <div v-if="openPicker === `page:${prop.name}`" class="space-y-1.5 rounded-md border border-default bg-elevated/40 p-2">
+                  <UInput
+                    v-model="pageQuery"
+                    icon="i-lucide-search"
+                    size="xs"
+                    placeholder="Search site pages…"
+                    class="w-full"
+                  />
+                  <div class="max-h-36 space-y-0.5 overflow-auto">
+                    <p v-if="!filteredPages.length" class="px-2 py-2 text-center text-xs text-muted">
+                      No pages match “{{ pageQuery }}”.
+                    </p>
+                    <button
+                      v-for="page in filteredPages"
+                      :key="page.route"
+                      type="button"
+                      class="flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left hover:bg-elevated"
+                      @click="values[prop.name] = page.route; openPicker = null"
+                    >
+                      <span class="truncate text-xs text-highlighted">{{ page.label }}</span>
+                      <span class="shrink-0 font-mono text-[10px] text-dimmed">{{ page.route }}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div v-else-if="isIconProp(prop.name)" class="space-y-1.5">
+                <UFieldGroup class="w-full">
+                  <UInput
+                    v-model="values[prop.name]"
+                    :icon="typeof values[prop.name] === 'string' && values[prop.name] ? String(values[prop.name]) : 'i-lucide-sparkles'"
+                    placeholder="i-lucide-arrow-right"
+                    class="w-full font-mono text-xs"
+                  />
+                  <UButton
+                    icon="i-lucide-grid-2x2"
+                    color="neutral"
+                    variant="outline"
+                    aria-label="Browse icons"
+                    :aria-expanded="openPicker === `icon:${prop.name}`"
+                    @click="openPicker = openPicker === `icon:${prop.name}` ? null : `icon:${prop.name}`; iconQuery = ''"
+                  />
+                </UFieldGroup>
+                <div v-if="openPicker === `icon:${prop.name}`" class="space-y-1.5 rounded-md border border-default bg-elevated/40 p-2">
+                  <div class="flex items-center gap-1.5">
+                    <UInput
+                      v-model="iconQuery"
+                      icon="i-lucide-search"
+                      size="xs"
+                      placeholder="Search icons…"
+                      class="w-full"
+                    />
+                    <UButton
+                      v-if="values[prop.name]"
+                      label="Clear"
+                      size="xs"
+                      color="neutral"
+                      variant="ghost"
+                      @click="values[prop.name] = ''; openPicker = null"
+                    />
+                  </div>
+                  <p v-if="!filteredIcons.length" class="px-2 py-2 text-center text-xs text-muted">
+                    No icons match “{{ iconQuery }}”.
+                  </p>
+                  <div v-else class="grid max-h-36 grid-cols-6 gap-1 overflow-auto">
+                    <UTooltip v-for="item in filteredIcons" :key="item.name" :text="item.label">
+                      <UButton
+                        :icon="item.name"
+                        size="xs"
+                        square
+                        :color="values[prop.name] === item.name ? 'primary' : 'neutral'"
+                        :variant="values[prop.name] === item.name ? 'soft' : 'ghost'"
+                        :aria-label="item.label"
+                        @click="values[prop.name] = item.name; openPicker = null"
+                      />
+                    </UTooltip>
+                  </div>
+                </div>
+              </div>
               <UInput
                 v-else
                 v-model="values[prop.name]"
@@ -247,7 +483,7 @@ defineExpose({
             autofocus
           />
           <p class="mb-1.5 px-2 text-[11px] text-muted">
-            Drag a block into the editor, or click to add it at the cursor.
+            Type <span class="rounded bg-elevated px-1 py-0.5 font-mono text-[10px]">//</span> in the editor, drag a block, or click to insert.
           </p>
           <div class="max-h-[50dvh] overflow-auto">
             <p v-if="!components.length && !snippets.length" class="px-2 py-4 text-sm text-muted">
@@ -259,13 +495,15 @@ defineExpose({
                 Components
               </p>
               <button
-                v-for="entry of components"
+                v-for="(entry, index) of components"
                 :key="entry.name"
                 type="button"
                 draggable="true"
                 class="group flex w-full cursor-grab items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-elevated active:cursor-grabbing"
+                :class="index === activeIndex ? 'bg-elevated text-highlighted' : ''"
                 title="Drag into the editor, or click to add"
                 @click="choose(entry)"
+                @mouseenter="activeIndex = index"
                 @dragstart="dragComponent($event, entry)"
               >
                 <UIcon name="i-lucide-box" class="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden="true" />
@@ -286,13 +524,15 @@ defineExpose({
                 Markdown
               </p>
               <button
-                v-for="snippet of snippets"
+                v-for="(snippet, index) of snippets"
                 :key="snippet.id"
                 type="button"
                 draggable="true"
                 class="group flex w-full cursor-grab items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-elevated active:cursor-grabbing"
+                :class="components.length + index === activeIndex ? 'bg-elevated text-highlighted' : ''"
                 title="Drag into the editor, or click to add"
                 @click="insertSnippet(snippet)"
+                @mouseenter="activeIndex = components.length + index"
                 @dragstart="dragSnippet($event, snippet)"
               >
                 <UIcon :name="snippet.icon" class="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden="true" />

@@ -6,7 +6,7 @@ everything through Git.
 
 No database, no user accounts. One module and one shared password.
 
-![The editor with a split preview](docs/screenshots/editor-light.png)
+![The Studio view: writing canvas, fields and blocks in the sidebar](docs/screenshots/studio-light.png)
 
 I built this so I could give someone a browser editor for a Nuxt Content site
 without running a separate CMS or a database. The files stay the source of
@@ -14,26 +14,37 @@ truth, and every save is a Git commit.
 
 ## What you get
 
-- Browse, filter, search, create, rename and delete documents under your
-  content directory.
-- Write / Split / Preview editor. Preview is either plain Markdown, rendered
-  with your own `ContentRenderer` and components (**Site style**), or the live
-  saved page in an iframe.
+- **Studio view** (the default): a writing canvas with a Markdown toolbar,
+  component chips, the page type's fields in the sidebar, and a **Blocks**
+  gallery of your site components and Markdown blocks. Click a block to insert
+  it or drag it into the editor.
+- Four editor layouts per page type: **editorial** (2/3 writing + 1/3
+  sidebar), **media** (hero image + details), **form** (tabbed fields, good for
+  JSON and data pages) and **split** (source + preview). The layout button
+  opens the Layout editor to change fields, widgets, widths, tabs and sections;
+  changes are saved in the browser and can be copied as blueprint JSON.
+- Folder collection view: a filterable table for articles and data, or a card
+  grid for image-heavy types, with New, Open, Duplicate and Delete.
+- **Split** and **Preview** tabs: preview as formatted Markdown, rendered with
+  your own `ContentRenderer` and components (**Site style**), or the live saved
+  page in an iframe.
 - Frontmatter edited as a form. Fields, tabs and widgets come from your
   [page types](#page-types), or from your Nuxt Content schema when a document
-  has no type. Includes the draft/published toggle.
+  has no type. Draft/published toggle and a collapsible SEO and social preview
+  in the sidebar.
 - Saves write the file, commit only that file with Git, push when the branch
   has an upstream, then optionally call a deploy hook.
 - Diff against disk before saving, and per-file Git history with restore.
-- Media library with image previews and a filter. Uploads go to a local folder
-  or an S3-compatible bucket (Cloudflare R2, Amazon S3).
-- Insert palette for Markdown snippets and your `components/content/`
-  components, with a form for props. Drag them into the editor or click to add
-  them at the cursor.
+- Media library with thumbnails, a filter and folders. Uploads go to a local
+  folder or an S3-compatible bucket (Cloudflare R2, Amazon S3). Page types
+  placed in the sidebar overview get a Media storage tab for changing the
+  default destination and R2/S3 settings from the dashboard.
 - Internal link and image checks.
 - Dark mode.
 
-![The same editor in dark mode](docs/screenshots/editor-dark.png)
+![The same Studio view in dark mode](docs/screenshots/studio-dark.png)
+
+![The collection view for a folder](docs/screenshots/collection-light.png)
 
 ## Install
 
@@ -96,7 +107,7 @@ The button next to **Save** sets a custom commit message, whether to push, and
 an optional author name and email for that commit. The Git config itself is not
 changed.
 
-![Reviewing changes before saving](docs/screenshots/changes-light.png)
+![Reviewing changes before saving](docs/screenshots/diff.png)
 
 ## Configuration
 
@@ -192,7 +203,7 @@ Uploads go through the dashboard API, so the bucket needs no CORS setup. File
 names are slugified and made unique, and only image, PDF, video and audio
 extensions are accepted. Object-storage uploads are not committed to Git.
 
-![The media library](docs/screenshots/media-library.png)
+![The media library](docs/screenshots/media-library-new.png)
 
 The media library is a searchable grid. Images show as thumbnails; PDFs, audio,
 video and archives get a type icon. Clicking a file inserts it at the cursor:
@@ -221,7 +232,13 @@ Rows can be clicked or dragged into the editor:
   library.
 - Dropping ordinary image files still uploads them, as does pasting an image.
 
-![The insert palette](docs/screenshots/palette.png)
+In the Studio view the **Blocks** tab is a visual gallery of your content
+components and Markdown blocks. When a page type sets `components`, the gallery
+only offers those components for that type.
+
+![The Blocks gallery](docs/screenshots/gallery-light.png)
+
+![The Insert palette](docs/screenshots/insert-palette.png)
 
 Choosing a component with props or slots shows a small form and inserts a
 valid MDC block at the cursor:
@@ -258,8 +275,8 @@ not offered in the form; the block can still be inserted and edited by hand.
 ## Page types
 
 A page type describes one kind of document: which files it covers, which fields
-the Frontmatter tab shows, how they are laid out, what a new document starts
-as, and which key the Draft/Published toggle reads.
+the editor shows, how they are laid out, what a new document starts as, and
+which key the Draft/Published toggle reads.
 
 ```ts
 // nuxt.config.ts
@@ -267,6 +284,8 @@ const pageTypes = {
   'blog-post': {
     label: 'Blog post',
     match: ['blog/**/*.md'],
+    editorLayout: 'editorial',
+    components: ['content-callout', 'content-quote'],
     create: {
       path: 'blog/{slug}.md',
       frontmatter: { title: '{title}', date: '{today}', draft: true, tags: [] },
@@ -277,6 +296,7 @@ const pageTypes = {
       description: { type: 'textarea' },
       date: { type: 'date' },
       cover: { type: 'media' },
+      accent: { type: 'color', width: 'half' },
       tags: { type: 'tags' },
       draft: { type: 'toggle' },
     },
@@ -294,7 +314,7 @@ export default defineNuxtConfig({
 })
 ```
 
-![The frontmatter form from a page type](docs/screenshots/frontmatter-light.png)
+![The layout editor for a page type](docs/screenshots/layout-editor.png)
 
 **Which type a document has.** `match` is a list of globs relative to
 `contentDir`. `*` and `?` stay in one folder, `**` crosses folders. The first
@@ -315,15 +335,26 @@ field. The available types:
 | `tags` | tag input | stored as a list of strings |
 | `date` | date input | stored as a string |
 | `media` | URL input plus media library button | `destination` names a configured destination; defaults to the first |
+| `color` | colour field | stored as a string |
 | `json` | monospace textarea | parsed as JSON before writing |
 
-Every field also takes `label`, `help`, `placeholder` and `required`. Clearing a
-field removes the key from the frontmatter instead of writing an empty value.
-Frontmatter keys no field describes stay editable under **Other frontmatter**,
-and comments and key order in the YAML are kept.
+Every field also takes `label`, `help`, `placeholder`, `required` and `width`
+(`full` or `half`). Clearing a field removes the key from the frontmatter
+instead of writing an empty value. Frontmatter keys no field describes stay
+editable under **Other frontmatter**, and comments and key order in the YAML
+are kept.
 
-`layout` sets the order of the form's tabs. Fields not listed go in a final
-**More fields** tab, so nothing is hidden.
+`layout` sets the order of the form's tabs and fields. Fields not listed go in a
+final **More fields** tab, so nothing is hidden.
+
+**Layout and components.** `editorLayout` picks the Studio layout for the type:
+`editorial`, `media`, `form` or `split`. `components` limits the Blocks gallery
+and component chips to the named components. `sidebar: 'overview'` promotes a
+type (such as site settings) to its own top-level entry, and its form gets a
+**Media storage** tab for choosing the default upload destination and filling in
+the R2/S3 settings. The **Layout editor** in the toolbar changes layout, field
+order, widgets, widths and tabs in the browser and can copy the updated
+blueprint JSON back into your config.
 
 **Creating documents.** The **New** dialog lists types that have a `create`
 option. The file path comes from `create.path`, with `{title}`, `{slug}`
@@ -337,8 +368,6 @@ file. Without any `create` option, the New dialog uses its built-in templates.
 toggle reads and writes. It defaults to `draft`; `draftField: false` hides the
 toggle for that type.
 
-![Page type form in dark mode](docs/screenshots/frontmatter-dark.png)
-
 Mistakes fail at startup with the type and key named: unknown field types, a
 `select` without options, a layout that names a missing field or lists one
 twice, a `create.path` outside `contentDir` or with `..`, a nested object in
@@ -346,8 +375,9 @@ create frontmatter, and a `media` field pointing at an unknown destination.
 
 ## Preview
 
-The editor has three layouts: **Write** (editor only), **Split** (side by side,
-draggable divider) and **Preview**. The preview pane has three modes:
+The editor has three tabs besides the Studio: **Split** (source and preview side
+by side, draggable divider), **Preview**, and **Changes**. The preview pane has
+three modes:
 
 - **Formatted**: parsed Markdown in a neutral wrapper, no site CSS.
 - **Site style**: rendered through your own `ContentRenderer` and components.

@@ -391,6 +391,7 @@ export default defineNuxtModule<ModuleOptions>({
     nuxt.options.runtimeConfig.contentDashboard = {
       adminPath,
       contentDir,
+      rootDir: nuxt.options.rootDir,
       deployHookUrl,
       gitPush: options.gitPush,
       password,
@@ -477,6 +478,10 @@ export default defineNuxtModule<ModuleOptions>({
     addApiHandler('/media', 'get', 'media/index.get')
     addApiHandler('/media', 'post', 'media/index.post')
     addApiHandler('/media', 'delete', 'media/index.delete')
+    addApiHandler('/media/settings', 'get', 'media/settings.get')
+    addApiHandler('/media/settings', 'put', 'media/settings.put')
+    addApiHandler('/media/test', 'post', 'media/test.post')
+    addApiHandler('/media/references', 'get', 'media/references.get')
     addApiHandler('/documents', 'get', 'documents/index.get')
     addApiHandler('/documents', 'post', 'documents/index.post')
     addApiHandler('/documents/**:path', 'get', 'documents/[...path].get')

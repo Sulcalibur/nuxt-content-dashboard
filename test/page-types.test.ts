@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { pageTypes as playgroundTypes } from '../playground/page-types'
 import {
+  defaultEditorLayout,
   fillTemplate,
   globToRegExp,
   humanizeKey,
   matchPageType,
   normalizeDocumentPath,
   resolvePageTypes,
+  serializePageTypeConfig,
   slugifyTitle,
   starterDocument,
   withoutEmpty,
@@ -85,7 +87,11 @@ describe('resolving page types', () => {
     expect(() => resolvePageTypes({ '-bad': {} })).toThrow(/not a valid id/)
   })
 
-  it('rejects an unknown field type and a select without options', () => {
+  it('accepts color fields and rejects an unknown field type or select without options', () => {
+    const [colored] = resolvePageTypes({
+      page: { fields: { accent: { type: 'color', width: 'half' } } },
+    })
+    expect(colored?.fields.accent?.type).toBe('color')
     expect(() =>
       resolvePageTypes({
         page: { fields: { title: { type: 'colour' as never } } },
@@ -394,6 +400,21 @@ describe('the playground’s page types', () => {
     expect(matchPageType('blog/2026/second-post.md', types)?.id).toBe('blog-post')
     // A document outside the blog folder gets the generic form.
     expect(matchPageType('about.md', types)).toBeNull()
+  })
+
+  it('picks a default editor layout', () => {
+    expect(defaultEditorLayout('blog/welcome.md', matchPageType('blog/welcome.md', types))).toBe('editorial')
+    expect(defaultEditorLayout('data/raw.json', null)).toBe('form')
+    expect(defaultEditorLayout('notes/plain.md', null)).toBe('editorial')
+  })
+
+  it('serializes a resolved page type back into clean config JSON', () => {
+    const post = matchPageType('blog/welcome.md', types)
+    if (!post) throw new Error('post type missing')
+    const serialized = JSON.parse(serializePageTypeConfig(post)) as Record<string, PageTypeOptions>
+    expect(serialized['blog-post']?.editorLayout).toBe('editorial')
+    expect(serialized['blog-post']?.fields?.title?.required).toBe(true)
+    expect(serialized['blog-post']?.layout).toHaveLength(2)
   })
 
   it('offer a create template', () => {

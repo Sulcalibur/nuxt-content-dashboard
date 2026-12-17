@@ -3,11 +3,13 @@ import { dirname, extname, join } from 'node:path'
 import { createError } from 'h3'
 import type { S3Client } from '@aws-sdk/client-s3'
 import { toContentPath } from './documents'
-import { contentFiles } from './fs'
+import { contentDirectories, contentFiles } from './fs'
 import {
   MEDIA_EXTENSIONS,
   UnsafePathError,
+  assertSafeMediaDirectory,
   assertSafeMediaPath,
+  normalizeMediaDirectory,
   normalizeMediaPath,
 } from './path-safety'
 import { mediaContentType, mediaPublicUrl } from './media-path'
@@ -33,6 +35,8 @@ export interface MediaFile {
 
 export interface MediaListing {
   media: MediaFile[]
+  /** Sorted relative folder paths inside the destination. */
+  directories: string[]
   /** The listing stopped before the end (large buckets). */
   truncated: boolean
 }
@@ -118,6 +122,38 @@ export function safeMediaPath(
   }
 }
 
+/** Validates a client-supplied folder path relative to `destination`. */
+export function safeMediaDirectory(
+  destination: ResolvedMediaDestination,
+  input: unknown,
+): string {
+  try {
+    return destination.driver === 'local'
+      ? toContentPath(
+          destination.dir,
+          assertSafeMediaDirectory(destination.dir, input),
+        )
+      : normalizeMediaDirectory(input)
+  } catch (error) {
+    if (!(error instanceof UnsafePathError)) throw error
+    throw createError({
+      statusCode: destination.driver === 'local' ? 403 : 400,
+      statusMessage: destination.driver === 'local' ? 'Forbidden' : 'Bad Request',
+      message: error.message,
+    })
+  }
+}
+
+export function createMediaDirectory(
+  destination: ResolvedMediaDestination,
+  directory: unknown,
+): Promise<string> {
+  const safeDir = safeMediaDirectory(destination, directory)
+  return destination.driver === 'local'
+    ? createLocalDirectory(destination, safeDir)
+    : createS3Directory(destination, safeDir)
+}
+
 export function listMedia(
   destination: ResolvedMediaDestination,
 ): Promise<MediaListing> {
@@ -153,6 +189,109 @@ export function deleteMedia(
     : deleteS3(destination, path)
 }
 
+export interface MediaConnectionTestResult {
+  ok: boolean
+  read: boolean
+  write: boolean
+  message: string
+}
+
+/**
+ * Verifies that a media destination can both list objects (read) and store +
+ * remove a tiny probe object (write), catching read-only tokens upfront.
+ */
+export async function testMediaDestination(
+  destination: ResolvedMediaDestination,
+): Promise<MediaConnectionTestResult> {
+  if (destination.driver === 'local') {
+    try {
+      await mkdir(destination.dir, { recursive: true })
+      const probe = join(destination.dir, `.ncd-probe-${Date.now()}`)
+      await writeFile(probe, 'ok')
+      await unlink(probe)
+      return {
+        ok: true,
+        read: true,
+        write: true,
+        message: `Local folder "${destination.publicPath}" is readable and writable.`,
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        read: false,
+        write: false,
+        message: `Local folder check failed: ${(error as Error).message}`,
+      }
+    }
+  }
+
+  let client: S3Client
+  try {
+    client = await s3Client(destination)
+  } catch (error) {
+    return {
+      ok: false,
+      read: false,
+      write: false,
+      message: (error as Error).message,
+    }
+  }
+
+  const { DeleteObjectCommand, ListObjectsV2Command, PutObjectCommand } =
+    await import('@aws-sdk/client-s3')
+
+  try {
+    await client.send(
+      new ListObjectsV2Command({
+        Bucket: destination.bucket,
+        Prefix: destination.prefix ? `${destination.prefix}/` : undefined,
+        MaxKeys: 1,
+      }),
+    )
+  } catch (error) {
+    const failure = error as { name?: string; message?: string }
+    return {
+      ok: false,
+      read: false,
+      write: false,
+      message: `Read failed: ${[failure.name, failure.message].filter(Boolean).join(': ')}`,
+    }
+  }
+
+  const probeKey = s3Key(destination, `.ncd-probe-${Date.now()}.txt`)
+  try {
+    await client.send(
+      new PutObjectCommand({
+        Bucket: destination.bucket,
+        Key: probeKey,
+        Body: new Uint8Array([111, 107]),
+        ContentType: 'text/plain',
+      }),
+    )
+    await client.send(
+      new DeleteObjectCommand({
+        Bucket: destination.bucket,
+        Key: probeKey,
+      }),
+    )
+    return {
+      ok: true,
+      read: true,
+      write: true,
+      message: `Connected to "${destination.bucket}" with Read & Write permissions.`,
+    }
+  } catch (error) {
+    const failure = error as { name?: string; message?: string }
+    const detail = [failure.name, failure.message].filter(Boolean).join(': ')
+    return {
+      ok: false,
+      read: true,
+      write: false,
+      message: `Read succeeded, but Write failed (${detail}). Grant Object Read & Write permission to upload files.`,
+    }
+  }
+}
+
 /* --------------------------------- local --------------------------------- */
 
 function localFile(
@@ -166,10 +305,21 @@ function sortMedia(media: MediaFile[]): MediaFile[] {
   return media.sort((a, b) => a.path.localeCompare(b.path))
 }
 
+function addDirectoryAndParents(directory: string, target: Set<string>): void {
+  const parts = directory.split('/').filter(Boolean)
+  for (let index = 1; index <= parts.length; index++) {
+    target.add(parts.slice(0, index).join('/'))
+  }
+}
+
 async function listLocal(
   destination: ResolvedMediaLocalDestination,
 ): Promise<MediaListing> {
-  const files = (await contentFiles(destination.dir)).filter((file) =>
+  const [allFiles, allDirs] = await Promise.all([
+    contentFiles(destination.dir),
+    contentDirectories(destination.dir),
+  ])
+  const files = allFiles.filter((file) =>
     MEDIA_EXTENSIONS.has(extname(file).toLowerCase()),
   )
   const media = await Promise.all(
@@ -184,7 +334,18 @@ async function listLocal(
       }
     }),
   )
-  return { media: sortMedia(media), truncated: false }
+  const directories = allDirs
+    .map((dir) => toContentPath(destination.dir, dir))
+    .sort((a, b) => a.localeCompare(b))
+  return { media: sortMedia(media), directories, truncated: false }
+}
+
+async function createLocalDirectory(
+  destination: ResolvedMediaLocalDestination,
+  directory: string,
+): Promise<string> {
+  await mkdir(join(destination.dir, directory), { recursive: true })
+  return directory
 }
 
 async function existsLocal(
@@ -282,6 +443,7 @@ async function listS3(
   const client = await s3Client(destination)
   const { ListObjectsV2Command } = await import('@aws-sdk/client-s3')
   const media: MediaFile[] = []
+  const dirSet = new Set<string>()
   let token: string | undefined
   let pages = 0
 
@@ -295,14 +457,24 @@ async function listS3(
         }),
       )
       for (const object of response.Contents ?? []) {
-        if (!object.Key || object.Key.endsWith('/')) continue
-        const path = destination.prefix
+        if (!object.Key) continue
+        const relativeKey = destination.prefix
           ? object.Key.slice(destination.prefix.length + 1)
           : object.Key
-        if (!MEDIA_EXTENSIONS.has(extname(path).toLowerCase())) continue
+        if (!relativeKey) continue
+        if (relativeKey.endsWith('/')) {
+          const dir = relativeKey.replace(/\/+$/, '')
+          if (dir) addDirectoryAndParents(dir, dirSet)
+          continue
+        }
+        if (!MEDIA_EXTENSIONS.has(extname(relativeKey).toLowerCase())) continue
+        const slash = relativeKey.lastIndexOf('/')
+        if (slash > 0) {
+          addDirectoryAndParents(relativeKey.slice(0, slash), dirSet)
+        }
         media.push({
-          path,
-          url: s3Url(destination, path),
+          path: relativeKey,
+          url: s3Url(destination, relativeKey),
           size: object.Size ?? 0,
           modified: object.LastModified?.toISOString() ?? null,
         })
@@ -314,7 +486,32 @@ async function listS3(
     s3Error('list its files', error)
   }
 
-  return { media: sortMedia(media), truncated: Boolean(token) }
+  return {
+    media: sortMedia(media),
+    directories: [...dirSet].sort((a, b) => a.localeCompare(b)),
+    truncated: Boolean(token),
+  }
+}
+
+async function createS3Directory(
+  destination: ResolvedMediaS3Destination,
+  directory: string,
+): Promise<string> {
+  const client = await s3Client(destination)
+  const { PutObjectCommand } = await import('@aws-sdk/client-s3')
+  try {
+    await client.send(
+      new PutObjectCommand({
+        Bucket: destination.bucket,
+        Key: s3Key(destination, `${directory}/`),
+        Body: new Uint8Array(0),
+        ContentType: 'application/x-directory',
+      }),
+    )
+  } catch (error) {
+    s3Error('create the folder', error)
+  }
+  return directory
 }
 
 async function existsS3(

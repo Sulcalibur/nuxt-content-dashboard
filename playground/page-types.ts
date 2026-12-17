@@ -11,6 +11,8 @@ export const pageTypes: Record<string, PageTypeOptions> = {
     label: 'Blog post',
     icon: 'i-lucide-newspaper',
     match: ['blog/**/*.md'],
+    editorLayout: 'editorial',
+    components: ['content-callout', 'content-quote', 'content-image-gallery', 'content-button'],
     create: {
       path: 'blog/{slug}.md',
       frontmatter: {

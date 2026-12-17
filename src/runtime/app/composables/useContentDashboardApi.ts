@@ -48,6 +48,67 @@ export interface ContentLinkProblem {
   message: string
 }
 
+export interface ContentDocumentMeta {
+  path: string
+  title?: string
+  description?: string
+  date?: string
+  draft?: boolean
+  image?: string
+}
+
+export interface ContentMediaTestResult {
+  ok: boolean
+  read: boolean
+  write: boolean
+  message: string
+}
+
+export interface ContentMediaS3Settings {
+  bucket: string
+  endpoint: string
+  region: string
+  publicUrl: string
+  prefix: string
+  accessKeyId: string
+  hasSecretAccessKey: boolean
+  configured: boolean
+}
+
+export interface ContentMediaSettings {
+  defaultDestination: string
+  destinations: Array<{
+    id: string
+    label: string
+    driver: 'local' | 's3'
+    configured: boolean
+  }>
+  r2: ContentMediaS3Settings
+  s3: ContentMediaS3Settings
+}
+
+export interface ContentMediaSettingsUpdate {
+  defaultDestination?: string
+  r2?: {
+    bucket?: string
+    endpoint?: string
+    region?: string
+    publicUrl?: string
+    prefix?: string
+    accessKeyId?: string
+    secretAccessKey?: string
+  }
+  s3?: {
+    bucket?: string
+    endpoint?: string
+    region?: string
+    publicUrl?: string
+    prefix?: string
+    accessKeyId?: string
+    secretAccessKey?: string
+  }
+}
+
 export interface ContentMediaDestination {
   id: string
   label: string
@@ -99,7 +160,7 @@ export function useContentDashboardApi() {
         method: 'POST',
       }),
     listDocuments: () =>
-      $fetch<{ documents: string[] }>(`${API_BASE}/documents`),
+      $fetch<{ documents: string[]; meta?: ContentDocumentMeta[] }>(`${API_BASE}/documents`),
     getDocument: (path: string) =>
       $fetch<ContentDashboardDocument>(
         `${API_BASE}/documents/${encodeDocumentPath(path)}`,
@@ -187,6 +248,21 @@ export function useContentDashboardApi() {
         }
       >(`${API_BASE}/media`, { method: 'POST', body })
     },
+    getMediaSettings: () => $fetch<ContentMediaSettings>(`${API_BASE}/media/settings`),
+    saveMediaSettings: (body: ContentMediaSettingsUpdate) =>
+      $fetch<ContentMediaSettings>(`${API_BASE}/media/settings`, {
+        method: 'PUT',
+        body,
+      }),
+    testMediaDestination: (destination: string) =>
+      $fetch<ContentMediaTestResult>(`${API_BASE}/media/test`, {
+        method: 'POST',
+        body: { destination },
+      }),
+    mediaReferences: (url: string, path: string) =>
+      $fetch<{ references: string[] }>(`${API_BASE}/media/references`, {
+        query: { url, path },
+      }),
   }
 }
 

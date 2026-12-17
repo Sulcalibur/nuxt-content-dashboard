@@ -67,31 +67,38 @@ const renderMode = computed<'formatted' | 'site'>(() =>
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <div class="flex flex-wrap items-center gap-2 border-b border-default px-3 py-1.5">
-      <UButton
-        v-for="item of modes"
-        :key="item.value"
-        :icon="item.icon"
-        :label="item.label"
-        size="xs"
-        :disabled="item.disabled"
-        :color="mode === item.value ? 'primary' : 'neutral'"
-        :variant="mode === item.value ? 'soft' : 'ghost'"
-        :aria-pressed="mode === item.value"
-        @click="setMode(item.value)"
-      />
-      <span class="ml-auto flex items-center gap-2 font-mono text-[11px] text-dimmed">
-        {{ mode === 'page' ? pageSrc : 'unsaved content' }}
+    <div class="flex min-h-10 items-center justify-between gap-2 border-b border-default px-3 py-1.5">
+      <div class="flex shrink-0 items-center gap-1">
         <UButton
-          :to="pageSrc"
-          target="_blank"
-          icon="i-lucide-arrow-up-right"
-          color="neutral"
-          variant="ghost"
+          v-for="item of modes"
+          :key="item.value"
+          :icon="item.icon"
+          :label="item.label"
           size="xs"
-          aria-label="Open the page in a new tab"
+          :disabled="item.disabled"
+          :color="mode === item.value ? 'primary' : 'neutral'"
+          :variant="mode === item.value ? 'soft' : 'ghost'"
+          :aria-pressed="mode === item.value"
+          @click="setMode(item.value)"
         />
-      </span>
+      </div>
+      <div class="flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-dimmed">
+        <span class="hidden truncate xl:inline">
+          {{ mode === 'page' ? pageSrc : 'Live preview' }}
+        </span>
+        <UTooltip :text="`Open ${pageSrc} in a new tab`">
+          <UButton
+            :to="pageSrc"
+            target="_blank"
+            icon="i-lucide-arrow-up-right"
+            color="neutral"
+            variant="ghost"
+            size="xs"
+            class="shrink-0"
+            aria-label="Open the page in a new tab"
+          />
+        </UTooltip>
+      </div>
     </div>
 
     <div class="min-h-0 flex-1">

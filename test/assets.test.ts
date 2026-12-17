@@ -7,6 +7,7 @@ import {
   fileName,
   isImagePath,
   isImageUrl,
+  suggestImageAlt,
 } from '../src/runtime/app/utils/assets'
 import {
   DRAG_MIME,
@@ -53,6 +54,28 @@ describe('asset helpers', () => {
     expect(assetMarkdown({ url: 'https://cdn.example.com/doc.pdf', path: 'docs/doc.pdf' })).toEqual({
       text: '[doc.pdf](https://cdn.example.com/doc.pdf)',
       caret: 42,
+    })
+  })
+
+  it('supports accessibility options (alt text, decorative empty alt, and title)', () => {
+    expect(suggestImageAlt('photos/sunset-over-london.jpg')).toBe('Sunset over london')
+    expect(
+      assetMarkdown(
+        { url: '/uploads/a.png', path: 'photos/a.png' },
+        { alt: 'Red sunset over the Thames', title: 'London evening' },
+      ),
+    ).toEqual({
+      text: '![Red sunset over the Thames](/uploads/a.png "London evening")',
+      caret: 62,
+    })
+    expect(
+      assetMarkdown(
+        { url: '/uploads/divider.png', path: 'divider.png' },
+        { alt: 'Ignored when decorative', decorative: true },
+      ),
+    ).toEqual({
+      text: '![](/uploads/divider.png)',
+      caret: 25,
     })
   })
 })

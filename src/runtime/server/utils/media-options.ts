@@ -1,14 +1,13 @@
 import { useRuntimeConfig } from '#imports'
 import type { ResolvedMediaOptions } from './media-config'
+import { applyMediaEnvOverrides } from './media-settings'
 
 /**
- * The resolved media options from private runtime config.
- *
- * Nuxt widens union types when it generates the runtime-config types (every
- * property becomes optional and literal unions become `string`), so the shape
- * is asserted here, once, instead of in every handler.
+ * The resolved media options from private runtime config, merged with any
+ * runtime `NUXT_CONTENT_DASHBOARD_MEDIA_*` environment overrides.
  */
 export function dashboardMedia(): ResolvedMediaOptions {
-  return useRuntimeConfig().contentDashboard
+  const base = useRuntimeConfig().contentDashboard
     .media as unknown as ResolvedMediaOptions
+  return applyMediaEnvOverrides(base)
 }

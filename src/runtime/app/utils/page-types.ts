@@ -16,10 +16,27 @@ export const PAGE_FIELD_TYPES = [
   'tags',
   'date',
   'media',
+  'color',
   'json',
 ] as const
 
 export type PageFieldType = (typeof PAGE_FIELD_TYPES)[number]
+
+/**
+ * Kirby-inspired editor layouts that shape the dashboard surface for a page
+ * type while keeping the underlying Markdown/JSON file completely standard.
+ */
+export const EDITOR_LAYOUTS = ['editorial', 'media', 'form', 'split'] as const
+
+export type EditorLayout = (typeof EDITOR_LAYOUTS)[number]
+
+export const PAGE_FIELD_WIDTHS = ['full', 'half'] as const
+
+export type PageFieldWidth = (typeof PAGE_FIELD_WIDTHS)[number]
+
+export const PAGE_SIDEBAR_PLACEMENTS = ['overview', 'tree'] as const
+
+export type PageSidebarPlacement = (typeof PAGE_SIDEBAR_PLACEMENTS)[number]
 
 export const PAGE_TYPE_ID = /^\w[\w-]{0,39}$/
 
@@ -43,6 +60,8 @@ export interface PageFieldOptions {
   options?: string[] | Record<string, string>
   /** Media destination for `media` fields. Defaults to the first destination. */
   destination?: string
+  /** Column span in multi-column forms (`half` or `full`). */
+  width?: PageFieldWidth
 }
 
 export type PageTypeFrontmatterValue =
@@ -97,6 +116,26 @@ export interface PageTypeOptions {
   /** Form fields; they decide the widget, label and layout of each key. */
   fields?: Record<string, PageFieldOptions>
   /**
+   * Where matching documents appear in the dashboard sidebar:
+   * - `overview`: promoted to the top-level Overview section (e.g. Site settings)
+   * - `tree` (default): grouped under their folder in the document tree
+   */
+  sidebar?: PageSidebarPlacement
+  /**
+   * Default editor layout for documents of this type:
+   * - `editorial`: 2/3 distraction-free writing canvas + 1/3 metadata sidebar
+   * - `media`: visual hero preview + metadata fields
+   * - `form`: structured tabbed form (ideal for JSON and data-heavy pages)
+   * - `split`: raw Markdown + live preview side by side
+   */
+  editorLayout?: EditorLayout
+  /**
+   * Allowed component names for this page type's gallery and quick-add palette
+   * (e.g. `['content-callout', 'content-quote']`). When omitted, all discovered
+   * and configured components are available.
+   */
+  components?: string[]
+  /**
    * Tabs of the editing form, in order. Fields not listed are put in a final
    * "More fields" tab. Without a layout every field is one tab.
    */
@@ -120,6 +159,8 @@ export interface ResolvedPageField {
   options?: Array<{ label: string, value: string }>
   /** Destination of a `media` field; the default destination when left out. */
   destination?: string
+  /** Column span in multi-column forms; omitted when automatic. */
+  width?: PageFieldWidth
 }
 
 export interface ResolvedPageCreate {
@@ -139,6 +180,12 @@ export interface ResolvedPageType {
   draftField?: string
   /** Left out when documents of this type cannot be created from a template. */
   create?: ResolvedPageCreate
+  /** Where matching documents appear in the sidebar; defaults to `tree`. */
+  sidebar?: PageSidebarPlacement
+  /** Default editor layout; inferred from the file/type when omitted. */
+  editorLayout?: EditorLayout
+  /** Allowed component names for this type; omitted means all components. */
+  components?: string[]
   fields: Record<string, ResolvedPageField>
   layout: PageTypeLayoutTab[]
 }
@@ -243,6 +290,9 @@ function resolvePageField(
       `contentDashboard.types.${typeId}.fields.${key}: a select field needs options.`,
     )
   }
+  const width = options.width && PAGE_FIELD_WIDTHS.includes(options.width)
+    ? options.width
+    : undefined
   return {
     key,
     type,
@@ -252,6 +302,7 @@ function resolvePageField(
     required: options.required === true,
     options: choices,
     destination: options.destination?.trim() || undefined,
+    width,
   }
 }
 
@@ -366,6 +417,15 @@ export function resolvePageType(id: string, options: PageTypeOptions): ResolvedP
   const match = configured.length ? configured : create ? matchFromCreate(create.path) : []
   // `false` hides the toggle; the key is then left out of the resolved type.
   const draftField = options.draftField === false ? undefined : options.draftField?.trim() || 'draft'
+  const editorLayout = options.editorLayout && EDITOR_LAYOUTS.includes(options.editorLayout)
+    ? options.editorLayout
+    : undefined
+  const sidebar = options.sidebar && PAGE_SIDEBAR_PLACEMENTS.includes(options.sidebar)
+    ? options.sidebar
+    : undefined
+  const components = Array.isArray(options.components)
+    ? options.components.map((name) => String(name).trim()).filter(Boolean)
+    : undefined
 
   return withoutEmpty({
     id,
@@ -374,6 +434,9 @@ export function resolvePageType(id: string, options: PageTypeOptions): ResolvedP
     match: match.length ? match : create ? matchFromCreate(create.path) : [],
     draftField,
     create,
+    sidebar,
+    editorLayout,
+    components,
     fields,
     layout: resolveLayout(id, options.layout, fields),
   })
@@ -444,4 +507,58 @@ export function starterDocument(
       ? fillTemplate(create.content, values)
       : starterData(create, values, path)
   return { path, content }
+}
+
+/**
+ * Picks the most fitting editor layout for a document when the page type does
+ * not specify one explicitly: JSON/YAML files open as structured forms, photo
+ * types open media-first, and Markdown documents open in the 2/3 + 1/3
+ * editorial layout.
+ */
+export function defaultEditorLayout(
+  path: string,
+  type: ResolvedPageType | null,
+): EditorLayout {
+  if (type?.editorLayout && EDITOR_LAYOUTS.includes(type.editorLayout)) {
+    return type.editorLayout
+  }
+  if (/\.(?:json|ya?ml)$/i.test(path)) return 'form'
+  if (type && Object.values(type.fields).some((field) => field.key === 'image' && field.type === 'media')) {
+    return 'media'
+  }
+  return 'editorial'
+}
+
+/** Produces a clean `PageTypeOptions` JSON block for pasting into config. */
+export function serializePageTypeConfig(type: ResolvedPageType): string {
+  const fields: Record<string, PageFieldOptions> = {}
+  for (const [key, field] of Object.entries(type.fields)) {
+    const entry: PageFieldOptions = {}
+    if (field.type !== 'text') entry.type = field.type
+    if (field.label !== humanizeKey(key)) entry.label = field.label
+    if (field.help) entry.help = field.help
+    if (field.placeholder) entry.placeholder = field.placeholder
+    if (field.required) entry.required = true
+    if (field.width) entry.width = field.width
+    if (field.destination) entry.destination = field.destination
+    if (field.options?.length) {
+      entry.options = field.options.every((opt) => opt.label === opt.value)
+        ? field.options.map((opt) => opt.value)
+        : Object.fromEntries(field.options.map((opt) => [opt.value, opt.label]))
+    }
+    fields[key] = entry
+  }
+
+  const config: PageTypeOptions = {
+    label: type.label,
+    icon: type.icon,
+    match: type.match,
+    ...(type.sidebar ? { sidebar: type.sidebar } : {}),
+    ...(type.editorLayout ? { editorLayout: type.editorLayout } : {}),
+    ...(type.components ? { components: type.components } : {}),
+    ...(type.draftField === undefined ? { draftField: false } : type.draftField !== 'draft' ? { draftField: type.draftField } : {}),
+    fields,
+    ...(type.layout.length ? { layout: type.layout } : {}),
+  }
+  return JSON.stringify({ [type.id]: config }, null, 2)
 }

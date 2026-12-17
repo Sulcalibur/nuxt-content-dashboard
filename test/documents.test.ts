@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  findMediaReferences,
+  listContentDocumentMetas,
   listContentDocuments,
   searchContentDocuments,
 } from '../src/runtime/server/utils/documents'
@@ -107,5 +109,42 @@ describe('git history', () => {
     expect(run('log', '-1', '--format=%an <%ae>')).toBe('Ada <ada@example.com>')
     expect(run('log', '-1', '--format=%s')).toBe('content: update blog/hello.md')
     expect(run('config', 'user.name')).toBe('Test')
+  })
+
+  it('extracts lightweight metadata for Markdown and JSON documents', async () => {
+    const root = contentDir()
+    writeFileSync(
+      join(root, 'blog', 'hello.md'),
+      '---\ntitle: Hello Post\ndescription: A summary\ndate: 2026-12-17\ndraft: true\ncover: /uploads/hero.png\n---\n\nBody\n',
+    )
+    writeFileSync(
+      join(root, 'blog', 'cat.json'),
+      JSON.stringify({ name: 'Design', description: 'UI work' }),
+    )
+
+    const metas = await listContentDocumentMetas(root)
+    expect(metas).toContainEqual({
+      path: 'blog/hello.md',
+      title: 'Hello Post',
+      description: 'A summary',
+      date: '2026-12-17',
+      draft: true,
+      image: '/uploads/hero.png',
+    })
+    expect(metas).toContainEqual({
+      path: 'blog/cat.json',
+      title: 'Design',
+      description: 'UI work',
+    })
+  })
+
+  it('finds documents referencing a media asset URL or path', async () => {
+    const root = contentDir()
+    writeFileSync(
+      join(root, 'blog', 'hello.md'),
+      '---\ncover: /uploads/photos/test.png\n---\n\n![Photo](/uploads/photos/test.png)\n',
+    )
+    const refs = await findMediaReferences(root, ['/uploads/photos/test.png', 'photos/test.png'])
+    expect(refs).toEqual(['blog/hello.md'])
   })
 })

@@ -65,17 +65,47 @@ export function assetIcon(path: string): string {
   return ASSET_ICONS[assetKind(path)]
 }
 
+export interface AssetMarkdownOptions {
+  /** Descriptive alt text for screen readers. */
+  alt?: string
+  /** Marks an image as decorative (`![](url)` so screen readers skip it). */
+  decorative?: boolean
+  /** Optional Markdown title attribute (`![alt](url "title")`). */
+  title?: string
+}
+
+/** Turns a filename like `sunset-over-london.jpg` into `"Sunset over london"`. */
+export function suggestImageAlt(path: string): string {
+  const name = fileName(path)
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const words = stem.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!words) return ''
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
 /**
  * Markdown for an asset: an image tag for pictures, a link for anything else.
  * `caret` is the offset where the cursor belongs after the text is inserted.
  */
-export function assetMarkdown(asset: { url: string; path: string }): {
+export function assetMarkdown(
+  asset: { url: string; path: string },
+  options?: AssetMarkdownOptions,
+): {
   text: string
   caret: number
 } {
   const name = fileName(asset.path) || asset.url
-  const text = isImagePath(asset.path)
-    ? `![${name}](${asset.url})`
-    : `[${name}](${asset.url})`
+  if (!isImagePath(asset.path)) {
+    const text = `[${name}](${asset.url})`
+    return { text, caret: text.length }
+  }
+  const rawAlt = options?.decorative
+    ? ''
+    : (options?.alt !== undefined ? options.alt.trim() : name)
+  const safeAlt = rawAlt.replace(/\]/g, '\\]')
+  const rawTitle = options?.title?.trim() ?? ''
+  const titlePart = rawTitle ? ` "${rawTitle.replace(/"/g, '\\"')}"` : ''
+  const text = `![${safeAlt}](${asset.url}${titlePart})`
   return { text, caret: text.length }
 }

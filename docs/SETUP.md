@@ -119,8 +119,15 @@ pnpm dev
 ```
 
 Open `http://localhost:3000/admin`, sign in with the password, and open a
-document. Edit it, press Save, and check `git log` in the site's repo. You
-should see a commit like `content: update welcome.md`.
+document. It opens in the **Studio** view: Markdown on the left, fields on the
+right. If the document has cover or image fields those are in the sidebar too.
+Edit it, press Save, and check `git log` in the site's repo. You should see a
+commit like `content: update welcome.md`.
+
+Click a folder in the sidebar to see its collection view (a table for articles,
+a card grid for image-led types). The buttons along the top switch between
+Studio, Split, Preview, Changes and History, and the page type button (for
+example "Blog post · Editorial") opens the Layout editor.
 
 ## 5. Optional: page types
 
@@ -136,6 +143,8 @@ export const pageTypes = {
   'blog-post': {
     label: 'Blog post',
     match: ['blog/**/*.md'],
+    editorLayout: 'editorial',
+    components: ['content-callout', 'content-quote'],
     create: {
       path: 'blog/{slug}.md',
       frontmatter: { title: '{title}', date: '{today}', draft: true },
@@ -169,9 +178,16 @@ export default defineNuxtConfig({
 ```
 
 Field types are `text`, `textarea`, `number`, `toggle`, `select`, `tags`,
-`date`, `media` and `json`. Unknown frontmatter keys stay editable under
-**Other frontmatter**. A layout lists fields in tab order; anything left out
-goes into a final tab.
+`date`, `media`, `color` and `json`. Add `width: 'half'` to put two fields on
+one row. Unknown frontmatter keys stay editable under **Other frontmatter**. A
+layout lists fields in tab order; anything left out goes into a final tab.
+
+`editorLayout` picks the Studio layout for the type: `editorial` (writing canvas
+plus sidebar), `media` (hero image plus details), `form` (tabbed fields) or
+`split`. `components` limits the component gallery and chips to those component
+names. `sidebar: 'overview'` gives the type its own top-level sidebar entry; its
+form then gets a **Media storage** tab where the default upload destination and
+R2/S3 settings can be edited from the dashboard (saved to the app's `.env`).
 
 ## 6. Optional: uploads
 
@@ -215,7 +231,9 @@ The first destination in the list is the default. An R2 bucket has no ACLs, so
 `publicUrl` needs to be a custom domain or the bucket's `r2.dev` URL, and the
 bucket must be publicly readable for images to show and for links to work.
 
-SVG uploads are blocked unless you set `media.svg: 'allow'`.
+SVG uploads are blocked unless you set `media.svg: 'allow'`. Media destinations
+can also be configured from the dashboard when a page type has the
+`sidebar: 'overview'` option (its form gets a Media storage tab).
 
 ## 7. Optional: insertable components
 
