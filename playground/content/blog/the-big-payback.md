@@ -1,6 +1,6 @@
 ---
 title: The Big Payback
-description: As a web/app designer and developer, I am a clichéd type. At times a joke if you will. I understand this as I sit in the local coffee shop with my Macbook drinking my flat white with "hipster" hair.
+description: As a web/app designer and developer, I am a clichéd type. At times a joke if you will. I understand this ...
 categories:
   - personal
 tags: []
