@@ -6,7 +6,7 @@ everything through Git.
 
 No database, no user accounts. One module and one shared password.
 
-![The editor with a split preview](docs/screenshots/editor.png)
+![The editor with a split preview](docs/screenshots/editor-light.png)
 
 I built this so I could give someone a browser editor for a Nuxt Content site
 without running a separate CMS or a database. The files stay the source of
@@ -33,9 +33,12 @@ truth, and every save is a Git commit.
 - Internal link and image checks.
 - Dark mode.
 
-![The same editor in dark mode](docs/screenshots/dark.png)
+![The same editor in dark mode](docs/screenshots/editor-dark.png)
 
 ## Install
+
+For a step-by-step walkthrough of a fresh Nuxt Content site, see
+[docs/SETUP.md](docs/SETUP.md).
 
 You need a Nuxt 4 app and `@nuxt/ui`. `@nuxt/content` is optional, but most of
 the useful bits (schema-driven forms, the site-style preview) need it.
@@ -93,7 +96,7 @@ The button next to **Save** sets a custom commit message, whether to push, and
 an optional author name and email for that commit. The Git config itself is not
 changed.
 
-![Reviewing changes before saving](docs/screenshots/changes.png)
+![Reviewing changes before saving](docs/screenshots/changes-light.png)
 
 ## Configuration
 
@@ -291,7 +294,7 @@ export default defineNuxtConfig({
 })
 ```
 
-![The frontmatter form from a page type](docs/screenshots/frontmatter.png)
+![The frontmatter form from a page type](docs/screenshots/frontmatter-light.png)
 
 **Which type a document has.** `match` is a list of globs relative to
 `contentDir`. `*` and `?` stay in one folder, `**` crosses folders. The first
@@ -334,7 +337,7 @@ file. Without any `create` option, the New dialog uses its built-in templates.
 toggle reads and writes. It defaults to `draft`; `draftField: false` hides the
 toggle for that type.
 
-![Page type form in dark mode](docs/screenshots/dark-frontmatter.png)
+![Page type form in dark mode](docs/screenshots/frontmatter-dark.png)
 
 Mistakes fail at startup with the type and key named: unknown field types, a
 `select` without options, a layout that names a missing field or lists one
