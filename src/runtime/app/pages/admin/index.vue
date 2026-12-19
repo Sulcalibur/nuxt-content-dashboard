@@ -1775,7 +1775,6 @@ async function logout() {
         </template>
 
         <template #default="{ collapsed }">
-          <UDashboardSearchButton :collapsed="collapsed" class="mb-3" />
           <AdminDocumentTree
             :documents="documents?.documents ?? []"
             :meta="documentMetas"
