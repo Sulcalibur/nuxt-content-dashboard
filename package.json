@@ -26,7 +26,7 @@
     "lint:fix": "eslint . --fix",
     "typecheck": "nuxt-module-build prepare && vue-tsc --noEmit",
     "test": "vitest run",
-    "prepare": "nuxt-module-build build",
+    "prepare": "nuxt-module-build prepare && nuxt-module-build build",
     "prepack": "nuxt-module-build build"
   },
   "devDependencies": {
