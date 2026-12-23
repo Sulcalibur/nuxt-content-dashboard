@@ -21,6 +21,8 @@ export interface PaletteComponent {
   props: PaletteProp[]
   /** Named slots, in the order they appear in the source. */
   slots: string[]
+  /** True when the component defines a default `<slot />` or `<ContentSlot />`. */
+  hasDefaultSlot?: boolean
   /** `content`: found in the host's `components/content/`; `option`: from module options. */
   source: 'content' | 'option'
 }
@@ -36,4 +38,6 @@ export interface PaletteComponentOption {
   props?: Record<string, PaletteProp['type']>
   /** Named slots to offer. */
   slots?: string[]
+  /** True when the component accepts default slot content. */
+  hasDefaultSlot?: boolean
 }

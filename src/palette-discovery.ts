@@ -7,9 +7,28 @@ import type {
 } from './runtime/app/utils/palette'
 
 /**
+ * Walks `directory` recursively and returns relative `.vue` paths (using `/`).
+ */
+async function collectVueFiles(directory: string, prefix = ''): Promise<string[]> {
+  const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
+  entries.sort((a, b) => a.name.localeCompare(b.name))
+
+  const results: string[] = []
+  for (const entry of entries) {
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name
+    if (entry.isDirectory()) {
+      results.push(...(await collectVueFiles(join(directory, entry.name), relative)))
+    } else if (entry.isFile() && entry.name.endsWith('.vue')) {
+      results.push(relative)
+    }
+  }
+  return results
+}
+
+/**
  * The palette entries for every `.vue` file in the `components/content/`
- * directory of each source directory: the components Nuxt Content makes
- * available to Markdown.
+ * directory (and subdirectories) of each source directory: the components
+ * Nuxt Content makes available to Markdown.
  */
 export async function discoverContentComponents(
   srcDirs: string[],
@@ -18,9 +37,8 @@ export async function discoverContentComponents(
 
   for (const srcDir of srcDirs) {
     const directory = join(srcDir, 'components', 'content')
-    const files = await readdir(directory).catch(() => [] as string[])
-    for (const file of files.sort()) {
-      if (!file.endsWith('.vue')) continue
+    const files = await collectVueFiles(directory)
+    for (const file of files) {
       const source = await readFile(join(directory, file), 'utf8').catch(() => '')
       if (!source) continue
       const parsed = parseComponentSource(file, source)
@@ -50,6 +68,7 @@ export function mergePaletteComponents(
         required: false,
       })),
       slots: option.slots ?? [],
+      hasDefaultSlot: Boolean(option.hasDefaultSlot),
       source: 'option',
     })
   }

@@ -5,10 +5,26 @@ import {
   addImportsDir,
   addLayout,
   addServerHandler,
+  addTemplate,
   extendPages,
   hasNuxtModule,
 } from '@nuxt/kit'
 import module, { resolveMediaOptions, type ModuleOptions } from '../src/module'
+
+// The module reads the host's stylesheets to see whether one imports
+// Tailwind. Serve them from a map so each test chooses what the host has.
+let hostFiles: Record<string, string> = {}
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    readFile: vi.fn((path: string, ...rest: unknown[]) =>
+      path in hostFiles
+        ? Promise.resolve(hostFiles[path])
+        : (actual.readFile as (...a: unknown[]) => unknown)(path, ...rest),
+    ),
+  }
+})
 
 // The module only needs Nuxt's context for registration helpers, so replace
 // those with spies: the tests then check what would be registered without
@@ -22,8 +38,12 @@ vi.mock('@nuxt/kit', async (importOriginal) => {
     addImportsDir: vi.fn(),
     addLayout: vi.fn(),
     addServerHandler: vi.fn(),
+    addTemplate: vi.fn((template: { filename: string }) => ({
+      dst: `#build/${template.filename}`,
+    })),
     extendPages: vi.fn(),
     hasNuxtModule: vi.fn(() => true),
+    resolvePath: vi.fn(async (path: string) => path),
   }
 })
 
@@ -34,6 +54,7 @@ const defaults: ModuleOptions = {
   media: { destinations: [], maxSize: 10 * 1024 * 1024, svg: 'block' },
   preview: { wrapperClass: 'prose' },
   components: [],
+  types: {},
 }
 
 // `getMeta`/`getOptions` are optional on the NuxtModule type but always
@@ -49,6 +70,7 @@ function createNuxt() {
     options: {
       rootDir: '/virtual/app',
       runtimeConfig: { public: {} },
+      css: [],
     },
   } as unknown as NonNullable<Parameters<typeof module>[1]>
 }
@@ -62,6 +84,7 @@ function runModule(
 
 beforeEach(() => {
   vi.clearAllMocks()
+  hostFiles = {}
   // clearAllMocks keeps implementations, so restore the default the
   // "without @nuxt/content" test turns off.
   vi.mocked(hasNuxtModule).mockReturnValue(true)
@@ -106,6 +129,8 @@ describe('nuxt-content-dashboard module', () => {
       gitPush: true,
       preview: { wrapperClass: 'prose' },
       palette: [],
+      layouts: [],
+      types: [],
     })
     expect(nuxt.options.runtimeConfig.contentDashboard).toMatchObject({
       adminPath: '/cms',
@@ -268,6 +293,62 @@ describe('nuxt-content-dashboard module', () => {
     })
   })
 
+  it('puts resolved page types in public runtime config', async () => {
+    const nuxt = createNuxt()
+
+    await runModule(
+      {
+        types: {
+          post: {
+            match: ['blog/**/*.md'],
+            create: {
+              path: 'blog/{slug}.md',
+              frontmatter: { title: '{title}' },
+            },
+            fields: {
+              title: { required: true },
+              cover: { type: 'media' },
+            },
+            layout: [{ label: 'Main', fields: ['title'] }],
+          },
+        },
+      },
+      nuxt,
+    )
+
+    expect(nuxt.options.runtimeConfig.public.contentDashboard).toMatchObject({
+      types: [
+        {
+          id: 'post',
+          label: 'Post',
+          match: ['blog/**/*.md'],
+          draftField: 'draft',
+          fields: {
+            title: { type: 'text', required: true },
+            cover: { type: 'media' },
+          },
+          layout: [
+            { label: 'Main', fields: ['title'] },
+            { label: 'Other fields', fields: ['cover'] },
+          ],
+        },
+      ],
+    })
+  })
+
+  it('rejects a media field pointing at an unknown destination', async () => {
+    await expect(
+      runModule(
+        {
+          types: {
+            post: { fields: { cover: { type: 'media', destination: 'nope' } } },
+          },
+        },
+        createNuxt(),
+      ),
+    ).rejects.toThrow(/media destination "nope"/)
+  })
+
   it('registers every API handler', async () => {
     await runModule({}, createNuxt())
 
@@ -284,6 +365,14 @@ describe('nuxt-content-dashboard module', () => {
       'get /api/content-dashboard/media',
       'post /api/content-dashboard/media',
       'delete /api/content-dashboard/media',
+      'get /api/content-dashboard/media/settings',
+      'put /api/content-dashboard/media/settings',
+      'post /api/content-dashboard/media/test',
+      'post /api/content-dashboard/media/directories',
+      'patch /api/content-dashboard/media/directories',
+      'delete /api/content-dashboard/media/directories',
+      'post /api/content-dashboard/media/move',
+      'get /api/content-dashboard/media/references',
       'get /api/content-dashboard/documents',
       'post /api/content-dashboard/documents',
       'get /api/content-dashboard/documents/**:path',
@@ -292,6 +381,41 @@ describe('nuxt-content-dashboard module', () => {
       'post /api/content-dashboard/documents/**:path',
       'get /api/content-dashboard/schema',
     ])
+  })
+
+  it('adds a Tailwind and Nuxt UI stylesheet when the host has none', async () => {
+    const nuxt = createNuxt()
+    await runModule({}, nuxt)
+
+    expect(nuxt.options.css).toContain(
+      '#build/nuxt-content-dashboard-tailwind.css',
+    )
+    expect(addTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filename: 'nuxt-content-dashboard-tailwind.css',
+      }),
+    )
+  })
+
+  it('leaves the host stylesheet alone when it already imports Tailwind', async () => {
+    const nuxt = createNuxt()
+    nuxt.options.css = ['~/assets/main.css']
+    hostFiles['~/assets/main.css'] = "@import 'tailwindcss';\n@import '@nuxt/ui';\n"
+    await runModule({}, nuxt)
+
+    expect(nuxt.options.css).not.toContain(
+      '#build/nuxt-content-dashboard-tailwind.css',
+    )
+  })
+
+  it('adds the dashboard stylesheet (surface, color-scheme, DevTools)', async () => {
+    const nuxt = createNuxt()
+    await runModule({}, nuxt)
+
+    expect(nuxt.options.css).toContain('#build/nuxt-content-dashboard.css')
+    expect(addTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({ filename: 'nuxt-content-dashboard.css' }),
+    )
   })
 })
 

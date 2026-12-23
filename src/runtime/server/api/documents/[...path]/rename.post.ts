@@ -7,6 +7,11 @@ import {
   safeDocumentPath,
   toContentPath,
 } from '../../../utils/documents'
+import {
+  completeGitHubCommit,
+  githubRepository,
+  safeGitHubDocumentPath,
+} from '../../../utils/content-repository'
 import { moveContentFile } from '../../../utils/git'
 
 const RENAME_SUFFIX = '/rename'
@@ -18,7 +23,8 @@ const RENAME_SUFFIX = '/rename'
  */
 export default defineEventHandler(async (event) => {
   dashboardRequireSession(event)
-  const { contentDir, gitPush, deployHookUrl } = useRuntimeConfig().contentDashboard
+  const { contentDir, repository, gitPush, deployHookUrl } =
+    useRuntimeConfig().contentDashboard
 
   const rawPath = documentPathParam(event)
   if (!rawPath.endsWith(RENAME_SUFFIX)) {
@@ -28,10 +34,6 @@ export default defineEventHandler(async (event) => {
       message: 'Use POST /documents/<path>/rename to rename a document.',
     })
   }
-  const fromPath = safeDocumentPath(
-    contentDir,
-    rawPath.slice(0, -RENAME_SUFFIX.length),
-  )
 
   const { to } = await readValidatedBody(event, (value) => {
     if (
@@ -43,6 +45,47 @@ export default defineEventHandler(async (event) => {
     }
     return { to: (value as { to: string }).to }
   })
+
+  const remote = githubRepository(repository)
+  if (remote) {
+    const from = safeGitHubDocumentPath(rawPath.slice(0, -RENAME_SUFFIX.length))
+    const destination = safeGitHubDocumentPath(to)
+    if (from === destination) {
+      throw createError({
+        statusCode: 400,
+        statusMessage: 'Bad Request',
+        message: 'The new path is the same as the current path.',
+      })
+    }
+    if (!(await remote.readDocument(from))) {
+      throw createError({
+        statusCode: 404,
+        statusMessage: 'Not Found',
+        message: 'No document exists at that path.',
+      })
+    }
+    if (await remote.readDocument(destination)) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Conflict',
+        message: 'A document already exists at the destination path.',
+      })
+    }
+    const result = await remote.moveDocument({
+      from,
+      to: destination,
+      message: `content: rename ${from} to ${destination}`,
+    })
+    return {
+      saved: true,
+      ...(await completeGitHubCommit(result.commit, deployHookUrl)),
+    }
+  }
+
+  const fromPath = safeDocumentPath(
+    contentDir,
+    rawPath.slice(0, -RENAME_SUFFIX.length),
+  )
   const toPath = safeDocumentPath(contentDir, to)
 
   if (fromPath === toPath) {

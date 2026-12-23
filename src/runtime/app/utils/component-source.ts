@@ -18,6 +18,39 @@ function kebabCase(value: string): string {
     .toLowerCase()
 }
 
+function resolveComponentIdentity(filePath: string): { name: string; label: string } {
+  const rawParts = filePath
+    .replace(/\\/g, '/')
+    .replace(/\.vue$/i, '')
+    .split('/')
+    .filter(Boolean)
+
+  const kebabParts = rawParts.map((part) => kebabCase(part)).filter(Boolean)
+  const segments: string[] = []
+  for (const part of kebabParts) {
+    const prev = segments[segments.length - 1]
+    // Match Nuxt's component auto-naming: collapse adjacent duplicate folder prefixes
+    // (e.g. `blog/BlogCard.vue` -> `blog-card`).
+    if (prev && (part === prev || part.startsWith(`${prev}-`))) {
+      segments[segments.length - 1] = part
+    } else {
+      segments.push(part)
+    }
+  }
+
+  const name = segments.join('-')
+  const label =
+    rawParts.length === 1 && !rawParts[0]!.includes('-')
+      ? rawParts[0]!
+      : segments
+          .flatMap((seg) => seg.split('-'))
+          .filter(Boolean)
+          .map((word) => word[0]!.toUpperCase() + word.slice(1))
+          .join('')
+
+  return { name, label }
+}
+
 function propType(
   name: string,
   type: string,
@@ -75,21 +108,42 @@ function parseRuntimeProps(body: string): PaletteProp[] {
   return props
 }
 
-function parseSlots(template: string): string[] {
+function parseSlots(template: string): { slots: string[]; hasDefaultSlot: boolean } {
   const slots: string[] = []
-  for (const match of template.matchAll(/<slot(\s[^>]*)?>/g)) {
-    const name = /name\s*=\s*["']([^"']+)["']/.exec(match[1] ?? '')?.[1]
-    if (name && name !== 'default' && !slots.includes(name)) slots.push(name)
+  let hasDefaultSlot = false
+
+  const addSlot = (slotName?: string) => {
+    if (!slotName || slotName === 'default') {
+      hasDefaultSlot = true
+      return
+    }
+    if (!slots.includes(slotName)) slots.push(slotName)
   }
-  return slots
+
+  for (const match of template.matchAll(/<slot\b([^>]*)>/gi)) {
+    const attrs = match[1] ?? ''
+    const name = /\bname\s*=\s*["']([^"']+)["']/.exec(attrs)?.[1]
+    addSlot(name)
+  }
+
+  for (const match of template.matchAll(/<(?:ContentSlot|content-slot|MDCSlot|mdc-slot)\b([^>]*)>/g)) {
+    const attrs = match[1] ?? ''
+    const useSlot =
+      /:use\s*=\s*["']\$slots\s*\.\s*([A-Za-z_][\w-]*)["']/.exec(attrs)?.[1] ??
+      /:use\s*=\s*["']\$slots\[['"]([^'"]+)['"]\]["']/.exec(attrs)?.[1]
+    const nameAttr = /\bname\s*=\s*["']([^"']+)["']/.exec(attrs)?.[1]
+    addSlot(useSlot ?? nameAttr)
+  }
+
+  return { slots, hasDefaultSlot }
 }
 
-/** The palette entry for one component file. */
+/** The palette entry for one component file (filename or path relative to `components/content/`). */
 export function parseComponentSource(
   fileName: string,
   source: string,
 ): Omit<PaletteComponent, 'source'> {
-  const base = fileName.replace(/\.vue$/i, '')
+  const { name, label } = resolveComponentIdentity(fileName)
   const scripts = [
     ...source.matchAll(
       /<script(?<attributes>\s[^>]*)?>(?<code>[\s\S]*?)<\/script>/g,
@@ -105,15 +159,17 @@ export function parseComponentSource(
 
   const typeProps = /defineProps\s*<\s*\{([\s\S]*?)\}\s*>\s*\(/.exec(script)?.[1]
   const runtimeProps = /defineProps\s*\(\s*\{([\s\S]*?)\}\s*\)/.exec(script)?.[1]
+  const { slots, hasDefaultSlot } = parseSlots(template)
 
   return {
-    name: kebabCase(base),
-    label: base,
+    name,
+    label,
     props: typeProps
       ? parseTypeProps(typeProps)
       : runtimeProps
         ? parseRuntimeProps(runtimeProps)
         : [],
-    slots: parseSlots(template),
+    slots,
+    hasDefaultSlot,
   }
 }

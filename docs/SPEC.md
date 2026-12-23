@@ -142,8 +142,9 @@ Each item is its own change. Built on 2026-12-15 and checked in headless
 Chromium: drag, drop and paste; draft recovery; conflict dialog; commit
 options; link and image check; SVG upload policy; self-contained styles.
 
-Still to build: collection-aware "New document", schema-driven frontmatter,
-JSON and YAML files.
+Still to build: JSON and YAML files (validated and formatted, with a
+structured view). Collection-aware "New document" and schema-driven
+frontmatter were superseded by page types (Phase 5).
 
 - **Drag, drop and paste:** dropping or pasting an image into the editor uploads
   it to the default destination and inserts it.
@@ -164,6 +165,80 @@ JSON and YAML files.
   sources, so consumers do not add a Tailwind `@source` line.
 - **SVG uploads:** sanitised, or restricted by an upload policy.
 
+### Phase 5: page types
+
+Influenced by Kirby's blueprints: a page type is the editing blueprint of a
+kind of document — the fields the Frontmatter tab shows, how they are laid
+out, what a new document starts as, and which key the draft toggle reads.
+Types are written in `nuxt.config.ts` (`contentDashboard.types`); they are
+developer configuration, not something edited from the dashboard.
+
+Status: built on 2026-12-16 and checked in headless Chromium against the
+playground (blog post, micro post and the New dialog).
+
+Done when:
+
+- `contentDashboard.types` takes a map of type ids to `{ label, icon, match,
+  create, fields, layout, draftField }`; invalid configuration fails at module
+  setup with an error naming the type and key.
+- A document belongs to the first type whose `match` globs (relative to
+  `contentDir`) match its path; a type with a `create.path` and no `match`
+  matches the folder that path writes to; with no type the generic form
+  driven by the Nuxt Content collection schema is used.
+- The Frontmatter tab renders one widget per field type — text, textarea,
+  number, toggle, select, tags, date, media (with the media library), json —
+  grouped in the type's `layout` tabs, with unlisted fields in a final tab and
+  frontmatter keys no field describes under "Other frontmatter".
+- Editing a field writes only that key: YAML comments, key order and
+  undescribed keys survive.
+- The New dialog lists the types that have a `create` template, fills the
+  path from `{title}`, `{slug}`, `{today}` and `{type}`, and writes
+  frontmatter, body or a full content template (JSON/YAML too); without any
+  create template the built-in four remain.
+- `draftField` chooses the key of the Draft/Published toggle (default
+  `draft`); `false` hides it for that type.
+- No value in the resolved types is `null` or `undefined` when it reaches the
+  browser (Nuxt's runtime config rewrites both to `""` and module options
+  arrive already rewritten); a test replays that rewrite and asserts the
+  resolved types are unchanged by it.
+
+### Phase 6: asset previews and drag-to-insert
+
+Status: built on 2026-12-16 and checked in headless Chromium against the
+playground: media grid, filter, click-to-insert, frontmatter thumbnail, and
+dragging a snippet, a component with props and the Image snippet onto the
+editor.
+
+Done when:
+
+- The media library is a searchable grid of tiles (up to four columns in a
+  wide modal): images shown as loaded thumbnails, other files as a type icon
+  and extension, each with its name, folder, size and delete action, plus a
+  file count that reflects the filter. Upload, destination and folder controls
+  stay.
+- Clicking a tile inserts Markdown at the cursor — an image tag for pictures,
+  a link for anything else — or sets the field when the library was opened for
+  one.
+- A media field in the Frontmatter form shows a small thumbnail when its value
+  is an image URL that loads; broken URLs fall back to the plain input.
+- Palette components and snippets can be dragged onto the editor. Dropping
+  inserts at the cursor position from when the drag started: a snippet or a
+  prop-less component inserts directly, a component with props or slots opens
+  its form and inserts at the drop spot, and the Image snippet opens the media
+  library and inserts the pick there. The palette closes after a drop; the
+  editor shows a dashed drop outline while dragging.
+- The drag payload has its own MIME type and is decoded defensively; ordinary
+  text drags and file drops behave as before (files still upload).
+- Unit tests cover asset classification, Markdown for assets, and the drag
+  payload encoding/decoding.
+
+## Out of scope, for now
+
+Slice 2 (custom dashboard sections as in Kirby's `site.yml`) and slice 3
+(extension points such as custom field components and file-based blueprints)
+are discussed but not specified. A runtime type builder inside the dashboard
+is not planned: blueprints are developer files.
+
 ## Architecture
 
 Nuxt module layout (`@nuxt/module-builder`):
@@ -174,6 +249,8 @@ src/runtime/app/pages/admin/   dashboard pages (index, login)
 src/runtime/app/components/    AdminShell, document tree, save status, diff,
                                frontmatter editor, history
 src/runtime/app/composables/   typed API client
+src/runtime/app/utils/         pure helpers: page types (blueprints), palette,
+                               MDC checks, snippets
 src/runtime/server/api/        admin API handlers
 src/runtime/server/utils/      auth, session, path safety, documents, git,
                                media destinations and drivers
@@ -194,9 +271,10 @@ docs/                          this spec, the original brief, the decision log
 | `gitPush` | `true` | Push after commit when a remote exists |
 | `media.destinations` | one local destination, `public/uploads` | Where uploads can go |
 | `media.maxSize` | `10485760` | Largest upload accepted, in bytes |
-
-Planned: `preview` (wrapper class for the site-style preview) and `components`
-(extra palette entries).
+| `media.svg` | `block` | Whether SVG uploads are accepted (`allow`) |
+| `preview.wrapperClass` | `prose` | Wrapper class of the site-style preview |
+| `components` | `[]` | Extra palette entries for components the dashboard cannot discover |
+| `types` | `{}` | Page types: fields, layout, create templates and draft key per kind of document |
 
 ## API
 

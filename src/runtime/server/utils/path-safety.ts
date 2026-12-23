@@ -107,21 +107,7 @@ export function normalizeSafePath(
   return relativePath
 }
 
-/**
- * Validates a client-supplied path and returns its absolute location inside
- * `contentRoot`.
- *
- * On top of {@link normalizeSafePath}, rejects paths that resolve outside the
- * directory, also through symlinks.
- */
-function assertSafeFilePath(
-  contentRoot: string,
-  input: unknown,
-  extensions: Set<string>,
-  kind: string,
-): string {
-  const relativePath = normalizeSafePath(input, extensions, kind)
-
+function assertInsideRoot(contentRoot: string, relativePath: string): string {
   const root = resolve(contentRoot)
   const target = resolve(root, relativePath)
   if (target !== root && !target.startsWith(root + sep)) {
@@ -137,6 +123,22 @@ function assertSafeFilePath(
   }
 
   return target
+}
+
+/**
+ * Validates a client-supplied path and returns its absolute location inside
+ * `contentRoot`.
+ *
+ * On top of {@link normalizeSafePath}, rejects paths that resolve outside the
+ * directory, also through symlinks.
+ */
+function assertSafeFilePath(
+  contentRoot: string,
+  input: unknown,
+  extensions: Set<string>,
+  kind: string,
+): string {
+  return assertInsideRoot(contentRoot, normalizeSafePath(input, extensions, kind))
 }
 
 /** Validates an editable document path inside `contentRoot`. */
@@ -158,4 +160,85 @@ export function assertSafeMediaPath(
 /** Validates a media path without touching the filesystem (object-storage keys). */
 export function normalizeMediaPath(input: unknown): string {
   return normalizeSafePath(input, MEDIA_EXTENSIONS, 'media')
+}
+
+function parseDirectorySegments(input: unknown): string[] {
+  if (typeof input !== 'string' || input.length === 0) {
+    throw new UnsafePathError('A folder name is required.')
+  }
+  if (input.length > 512) {
+    throw new UnsafePathError('The folder path is too long.')
+  }
+  if (input.includes('\0')) {
+    throw new UnsafePathError('The folder path must not contain null bytes.')
+  }
+  if (isAbsolute(input) || /^[a-z]:[\\/]/i.test(input)) {
+    throw new UnsafePathError('Absolute paths are not allowed.')
+  }
+
+  const rawSegments = input.split(/[\\/]+/)
+  const segments: string[] = []
+  for (const raw of rawSegments) {
+    const segment = raw.trim()
+    if (!segment || segment === '.') continue
+    if (segment === '..') {
+      throw new UnsafePathError('The folder path must not contain ".." segments.')
+    }
+    if (segment.startsWith('.')) {
+      throw new UnsafePathError('Hidden folder names starting with "." are not allowed.')
+    }
+    segments.push(segment)
+  }
+
+  if (!segments.length) {
+    throw new UnsafePathError('A folder name is required.')
+  }
+  return segments
+}
+
+/**
+ * Validates and slugifies a client-supplied media folder path (e.g.
+ * `Naming Folder` → `naming-folder`, `Blog / 2026 Hero` → `blog/2026-hero`),
+ * rejecting traversal segments, absolute paths, and dot-prefixed segments.
+ */
+export function normalizeMediaDirectory(input: unknown): string {
+  const segments = parseDirectorySegments(input).map((segment) => {
+    const slug = segment
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036F]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 80)
+      .replace(/-+$/, '')
+    if (!slug) {
+      throw new UnsafePathError('Folder names must include letters or numbers.')
+    }
+    return slug
+  })
+  return segments.join('/')
+}
+
+/**
+ * Validates an existing media folder path without altering spaces or casing,
+ * so legacy folders (e.g. `naming folder`) can still be renamed or deleted.
+ */
+export function normalizeExistingMediaDirectory(input: unknown): string {
+  return parseDirectorySegments(input).join('/')
+}
+
+/** Validates a media folder path inside `contentRoot`, including through symlinks. */
+export function assertSafeMediaDirectory(
+  contentRoot: string,
+  input: unknown,
+): string {
+  return assertInsideRoot(contentRoot, normalizeMediaDirectory(input))
+}
+
+/** Validates an existing media folder path inside `contentRoot` without slugifying it. */
+export function assertSafeExistingMediaDirectory(
+  contentRoot: string,
+  input: unknown,
+): string {
+  return assertInsideRoot(contentRoot, normalizeExistingMediaDirectory(input))
 }

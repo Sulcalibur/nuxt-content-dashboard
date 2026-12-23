@@ -8,6 +8,10 @@ import {
   safeDocumentPath,
   toContentPath,
 } from '../../utils/documents'
+import {
+  githubRepository,
+  safeGitHubDocumentPath,
+} from '../../utils/content-repository'
 import { contentFileHistory, contentFileRevision } from '../../utils/git'
 import { contentVersion } from '../../utils/version'
 
@@ -22,9 +26,55 @@ const REVISION_SUFFIX = '/revision'
  */
 export default defineEventHandler(async (event) => {
   dashboardRequireSession(event)
-  const { contentDir } = useRuntimeConfig().contentDashboard
-
+  const { contentDir, repository } = useRuntimeConfig().contentDashboard
+  const remote = githubRepository(repository)
   const rawPath = documentPathParam(event)
+
+  if (remote) {
+    if (rawPath.endsWith(HISTORY_SUFFIX)) {
+      const path = safeGitHubDocumentPath(rawPath.slice(0, -HISTORY_SUFFIX.length))
+      if (!(await remote.readDocument(path))) {
+        throw createError({
+          statusCode: 404,
+          statusMessage: 'Not Found',
+          message: 'No document exists at that path.',
+        })
+      }
+      return { path, history: await remote.history(path) }
+    }
+
+    if (rawPath.endsWith(REVISION_SUFFIX)) {
+      const path = safeGitHubDocumentPath(rawPath.slice(0, -REVISION_SUFFIX.length))
+      const commit = String(getQuery(event).commit ?? '')
+      if (!(await remote.readDocument(path))) {
+        throw createError({
+          statusCode: 404,
+          statusMessage: 'Not Found',
+          message: 'No document exists at that path.',
+        })
+      }
+      const content = await remote.revision(path, commit)
+      if (content === null) {
+        throw createError({
+          statusCode: 404,
+          statusMessage: 'Not Found',
+          message: 'That revision could not be read.',
+        })
+      }
+      return { path, commit, content }
+    }
+
+    const path = safeGitHubDocumentPath(rawPath)
+    const document = await remote.readDocument(path)
+    if (!document) {
+      throw createError({
+        statusCode: 404,
+        statusMessage: 'Not Found',
+        message: 'No document exists at that path.',
+      })
+    }
+    return { path, content: document.content, version: contentVersion(document.content) }
+  }
 
   if (rawPath.endsWith(HISTORY_SUFFIX)) {
     const filePath = safeDocumentPath(

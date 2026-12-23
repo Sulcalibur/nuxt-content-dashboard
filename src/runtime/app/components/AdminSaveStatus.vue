@@ -34,18 +34,15 @@ const steps = computed<Step[]>(() => {
     <template v-else-if="result">
       <ol class="flex flex-wrap items-center gap-1">
         <li v-for="(step, index) in steps" :key="step.label" class="flex items-center gap-1">
-          <span
-            class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] tracking-wide"
-            :class="step.done
-              ? 'border-success/40 bg-success/10 text-success'
-              : step.idle
-                ? 'border-muted/40 text-dimmed'
-                : 'border-warning/40 bg-warning/10 text-warning'"
+          <UBadge
+            :icon="step.done ? 'i-lucide-check' : step.icon"
+            :color="step.done ? 'success' : step.idle ? 'neutral' : 'warning'"
+            :variant="step.idle ? 'outline' : 'subtle'"
+            size="sm"
+            class="rounded-full font-mono"
           >
-            <UIcon :name="step.done ? 'i-lucide-check' : step.icon" class="size-3" aria-hidden="true" />
-            {{ step.label }}
-            <span v-if="step.hint && !step.done" class="text-warning/80">· {{ step.hint }}</span>
-          </span>
+            {{ step.label }}<template v-if="step.hint && !step.done"> · {{ step.hint }}</template>
+          </UBadge>
           <UIcon v-if="index < steps.length - 1" name="i-lucide-chevron-right" class="size-3 text-dimmed" aria-hidden="true" />
         </li>
       </ol>

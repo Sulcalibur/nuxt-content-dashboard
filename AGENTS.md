@@ -65,7 +65,7 @@ Optional: `NUXT_CONTENT_DASHBOARD_SESSION_SECRET`,
 | `src/runtime/app/components/` | Admin UI components (shell, document tree, save status, diff, frontmatter, history, preview, palette) |
 | `src/runtime/app/mdc/` | MDC preview, registered only in apps with `@nuxt/content` |
 | `src/runtime/app/composables/` | Typed API client |
-| `src/runtime/app/utils/` | Pure helpers: MDC blocks and checks, palette entries, component source parsing, snippets |
+| `src/runtime/app/utils/` | Pure helpers: page types (blueprints) and their resolver, MDC blocks and checks, palette entries, component source parsing, snippets, asset classification and drag payloads |
 | `src/palette-discovery.ts` | Reads the host's `components/content/` for the palette |
 | `src/runtime/server/api/` | Admin API handlers under `/api/content-dashboard` |
 | `src/runtime/server/utils/` | Session auth, path safety, document IO, Git/deploy, media destinations and drivers |
@@ -109,6 +109,12 @@ column). Page collections do have `path`, `title`, etc.
   uploads are committed; an `s3` destination is an S3-compatible bucket (R2
   first) whose uploads are not. `utils/media.ts` holds the drivers,
   `utils/media-path.ts` and `utils/media-config.ts` are pure and unit tested.
+- Page types: `contentDashboard.types` (resolved by `utils/page-types.ts`)
+  decide the Frontmatter form, the New dialog and the draft toggle per
+  document. The playground's types are in `playground/page-types.ts` and a
+  test resolves them, so keep that file valid. The form edits YAML through
+  `yaml`'s document API (never re-stringify the parsed object) so comments
+  and key order survive.
 - Redeploy: after a successful push, POST to `deployHookUrl` when configured.
 - Preview: Write / Split / Preview layouts. The preview parses the unsaved text
   with `@nuxtjs/mdc` and renders it through the host's `ContentRenderer` (Site
@@ -119,7 +125,19 @@ column). Page collections do have `path`, `title`, etc.
 - Palette: `src/palette-discovery.ts` reads the host's `components/content/`
   at build time and `contentDashboard.components` adds manual entries; both go
   into public runtime config. The editor inserts MDC blocks built by
-  `utils/mdc.ts` and lists problems found by `findMdcProblems`.
+  `utils/mdc.ts` and lists problems found by `findMdcProblems`. Palette rows
+  are also draggable: `drag.ts` defines the payload and `index.vue` handles
+  the drop on the editor (`onDrop`/`dropBlock`). A prop-less component or
+  snippet travels as `{ kind: 'insert' }`; a component with props travels as
+  `{ kind: 'component', name }` and the page opens the palette form through
+  `paletteRef.chooseByName`, inserting at the saved drop range. The media
+  library is a grid of tiles built with `utils/assets.ts` (image previews,
+  type icons, asset Markdown); `dropRange` is what makes a drop insert where
+  the cursor was.
+- Media library: `index.vue`'s media modal is a searchable grid; clicking a
+  tile inserts image Markdown for pictures and a link for anything else, or
+  fills the waiting field when `mediaPick` is set. Frontmatter media fields
+  show a thumbnail for image URLs that load (`isImageUrl`).
 - Checks: MDC problems are computed in the browser; links and images are
   checked by `POST /check` (`utils/links.ts`) against the content directory
   and the local media destinations.
@@ -159,6 +177,22 @@ column). Page collections do have `path`, `title`, etc.
   `utils/media-options.ts`.
 - SVG uploads are blocked unless `contentDashboard.media.svg` is `'allow'`:
   an SVG is served from the site's own origin and can carry scripts.
+- Nuxt rewrites every `null` and `undefined` in runtime config to `""`
+  (`provideFallbackValues` in `@nuxt/schema`), and module options in
+  `nuxt.config` reach `setup` already rewritten the same way. Leave optional
+  keys out instead of setting them to `null`; read options by type or
+  truthiness. `test/page-types.test.ts` replays the rewrite (DR-028).
+- The module's frontmatter form stores fields in a `yaml` document, so editing
+  one field rewrites only that key; do not go back to `parse`/`stringify` of
+  the whole object or comments and key order are lost.
+- The dashboard's own stylesheet (`src/dashboard-css.ts`, generated as
+  `nuxt-content-dashboard.css`) is scoped by the class the admin pages put on
+  `<html>`. It paints the surface with `--ui-bg`/`--ui-text` (a host's `body`
+  background must not show through in dark mode), sets `color-scheme`, raises
+  dark `--ui-text-dimmed` for contrast and hides DevTools. Do not use a bare
+  `<code>` element in dashboard markup: a host's unlayered `code` rule beats
+  Tailwind utilities, which live in `@layer utilities`, so the chip goes white
+  in dark mode (DR-029).
 - Nuxt Content registers `components/content/` when the server starts: a
   component added to a directory that did not exist yet needs a dev-server
   restart.

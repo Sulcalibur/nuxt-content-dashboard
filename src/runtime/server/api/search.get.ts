@@ -2,11 +2,12 @@ import { createError, defineEventHandler, getQuery } from 'h3'
 import { useRuntimeConfig } from '#imports'
 import { dashboardRequireSession } from '../utils/auth'
 import { searchContentDocuments } from '../utils/documents'
+import { githubRepository } from '../utils/content-repository'
+import { searchGitHubDocuments } from '../utils/github-documents'
 
 export default defineEventHandler(async (event) => {
   dashboardRequireSession(event)
-  const { contentDir } = useRuntimeConfig().contentDashboard
-
+  const { contentDir, repository } = useRuntimeConfig().contentDashboard
   const query = String(getQuery(event).q ?? '').trim()
   if (query.length > 200) {
     throw createError({
@@ -17,5 +18,11 @@ export default defineEventHandler(async (event) => {
   }
   if (!query) return { query, matches: [] }
 
-  return { query, matches: await searchContentDocuments(contentDir, query) }
+  const remote = githubRepository(repository)
+  return {
+    query,
+    matches: remote
+      ? await searchGitHubDocuments(remote, query)
+      : await searchContentDocuments(contentDir, query),
+  }
 })

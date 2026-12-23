@@ -130,6 +130,7 @@ describe('s3 driver against a fake S3 endpoint', () => {
 
     expect(listing).toEqual({
       truncated: false,
+      directories: ['photos'],
       media: [
         {
           path: 'photos/cat.png',

@@ -8,11 +8,17 @@ import {
   toContentPath,
   writeContentDocument,
 } from '../../utils/documents'
+import {
+  completeGitHubCommit,
+  githubRepository,
+  safeGitHubDocumentPath,
+} from '../../utils/content-repository'
 import { commitContentChange } from '../../utils/git'
 
 export default defineEventHandler(async (event) => {
   dashboardRequireSession(event)
-  const { contentDir, gitPush, deployHookUrl } = useRuntimeConfig().contentDashboard
+  const { contentDir, repository, gitPush, deployHookUrl } =
+    useRuntimeConfig().contentDashboard
 
   const { path, content, commit } = await readValidatedBody(event, (value) => {
     if (!value || typeof value !== 'object') {
@@ -27,6 +33,29 @@ export default defineEventHandler(async (event) => {
     }
     return { path, content, commit: readCommitOptions(value) }
   })
+
+  const remote = githubRepository(repository)
+  if (remote) {
+    const safePath = safeGitHubDocumentPath(path)
+    if (await remote.readDocument(safePath)) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Conflict',
+        message: 'A document already exists at that path.',
+      })
+    }
+    const result = await remote.writeDocument({
+      path: safePath,
+      content,
+      message: commit.message ?? `content: create ${safePath}`,
+      author: commit.author,
+    })
+    const outcome = await completeGitHubCommit(result.commit, deployHookUrl)
+    if (commit.push === false) {
+      outcome.warnings.push('GitHub repository commits are always pushed; commit.push was ignored.')
+    }
+    return { saved: true, ...outcome }
+  }
 
   const filePath = safeDocumentPath(contentDir, path)
   if (await contentDocumentExists(filePath)) {

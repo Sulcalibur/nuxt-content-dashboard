@@ -3,11 +3,13 @@ import { useRuntimeConfig } from '#imports'
 import { dashboardRequireSession } from '../utils/auth'
 import { checkContentReferences } from '../utils/links'
 import { dashboardMedia } from '../utils/media-options'
+import { githubRepository } from '../utils/content-repository'
+import { checkGitHubContentReferences } from '../utils/github-documents'
 
-/** Checks the links and images of unsaved Markdown against the content directory and the local media destinations. */
+/** Checks the links and images of unsaved Markdown against content and media. */
 export default defineEventHandler(async (event) => {
   dashboardRequireSession(event)
-  const { contentDir } = useRuntimeConfig().contentDashboard
+  const { contentDir, repository } = useRuntimeConfig().contentDashboard
 
   const { path, content } = await readValidatedBody(event, (value) => {
     if (
@@ -21,14 +23,22 @@ export default defineEventHandler(async (event) => {
     return value as { path: string; content: string }
   })
 
-  // Only Markdown has links to check.
   if (!/\.(?:md|mdx)$/i.test(path)) return { problems: [] }
 
-  const problems = await checkContentReferences({
-    content,
-    path,
-    contentDir,
-    destinations: dashboardMedia().destinations,
-  })
+  const media = dashboardMedia()
+  const remote = githubRepository(repository)
+  const problems = remote
+    ? await checkGitHubContentReferences({
+        repository: remote,
+        content,
+        path,
+        destinations: media.destinations,
+      })
+    : await checkContentReferences({
+        content,
+        path,
+        contentDir,
+        destinations: media.destinations,
+      })
   return { problems }
 })

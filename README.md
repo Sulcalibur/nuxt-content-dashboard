@@ -89,6 +89,7 @@ password is configured, and the admin UI then has no styling or behaviour.
 | `media.svg` | `block` | Whether SVG files may be uploaded (`allow` to accept them) |
 | `preview.wrapperClass` | `prose` | Class on the element that wraps the site-style preview. See [Preview](#preview) |
 | `components` | `[]` | Extra palette entries for components the dashboard cannot discover. See [Components](#components) |
+| `types` | `{}` | Page types (blueprints): fields, layout and create templates per kind of document. See [Page types](#page-types) |
 
 ## Environment variables
 
@@ -172,6 +173,18 @@ configuration. File names are slugified and made unique, the content type comes
 from the extension, and only image, PDF, video and audio extensions are
 accepted. Object-storage uploads are not committed to Git.
 
+The media library — opened from the image button in the header, the **Insert**
+palette's Image entry, or any image/media field — is a searchable grid. Images
+show as thumbnails, other files (PDF, audio, video, archives) show a type icon,
+and the filter box matches file paths. Clicking a tile inserts it at the
+cursor: an image tag for pictures (`![name](url)`), a link for anything else
+(`[name](url)`). When the library was opened to fill a field (a component prop
+or a frontmatter media field), clicking a tile sets the field instead. Deleting
+a file from the library commits the deletion for local destinations.
+
+A media field in the Frontmatter form shows a small thumbnail beside its URL
+when the value names an image that loads.
+
 SVG uploads are **off by default**: an SVG is served from the site's own origin
 and can carry scripts. Set `media.svg: 'allow'` to accept them.
 
@@ -214,6 +227,15 @@ directory, with the props and named slots read from each file, plus plain
 Markdown snippets (heading, image, link, table, code block, quote, list,
 divider, excerpt divider, frontmatter value, styled text).
 
+Palette rows can be **clicked** or **dragged onto the editor**:
+
+- Clicking inserts at the cursor (or replaces the `/text` slash command).
+- Dragging a row onto the editor inserts it where the cursor was when the drag
+  started. A snippet or a component without props goes in straight away; a
+  component with props or slots opens its form and inserts at that same spot;
+  the **Image** snippet opens the media library and puts the chosen file there.
+  While dragging over the editor, a dashed outline says where the block will go.
+
 Choosing a component with props or slots shows a small form and inserts a
 valid MDC block at the cursor:
 
@@ -249,6 +271,112 @@ destinations are not checked.
 
 The prop and slot reading is deliberately light. Anything it cannot read is
 simply not offered; the block can still be inserted and edited by hand.
+
+## Page types
+
+A **page type** describes one kind of document: which files belong to it
+(`match`), which fields the Frontmatter tab shows and how they are grouped
+(`fields`, `layout`), what a new document of that kind starts as (`create`),
+and which frontmatter key the Draft/Published toggle reads (`draftField`).
+
+```ts
+// nuxt.config.ts — the playground's own types are in playground/page-types.ts
+const pageTypes = {
+  'blog-post': {
+    label: 'Blog post',
+    icon: 'i-lucide-newspaper',
+    match: ['blog/**/*.md'],
+    create: {
+      path: 'blog/{slug}.md',
+      frontmatter: { title: '{title}', date: '{today}', draft: true, tags: [] },
+      body: '# {title}\n',
+    },
+    fields: {
+      title: { required: true },
+      description: { type: 'textarea' },
+      date: { type: 'date' },
+      cover: { type: 'media' },
+      tags: { type: 'tags' },
+      draft: { type: 'toggle' },
+    },
+    layout: [
+      { label: 'Post', fields: ['title', 'description', 'date', 'cover'] },
+      { label: 'Organise', fields: ['tags', 'draft'] },
+    ],
+  },
+  category: {
+    label: 'Category',
+    icon: 'i-lucide-tag',
+    match: ['categories/*.json'],
+    create: {
+      path: 'categories/{slug}.json',
+      content: '{\n  "name": "{title}",\n  "slug": "{slug}"\n}\n',
+    },
+    fields: { name: { required: true }, slug: {} },
+  },
+}
+
+export default defineNuxtConfig({
+  contentDashboard: {
+    types: pageTypes,
+  },
+})
+```
+
+Types are written in `nuxt.config.ts` (or a file it imports), so they are
+type-checked and versioned with the app. They are not edited from the
+dashboard.
+
+**Which type a document has.** `match` is a list of globs relative to
+`contentDir` (`*` and `?` stay inside one folder, `**` crosses folders). The
+first type in configuration order whose glob matches the document path wins.
+When `match` is left out, a type matches the folder its `create.path` writes
+to (`blog/{slug}.md` matches `blog/**`). A document no type matches keeps the
+generic form driven by its Nuxt Content collection schema.
+
+**Fields.** Each key of `fields` is a frontmatter key. An empty object `{}`
+means a plain text field; the other options are:
+
+| Field type | Renders as | Notes |
+|---|---|---|
+| `text` (default) | single-line input | |
+| `textarea` | multi-line input | |
+| `number` | number input | |
+| `toggle` | switch | |
+| `select` | select | needs `options`: a list of values or an object of value → label |
+| `tags` | tag input | stored as a list of strings |
+| `date` | date input | stored as a string |
+| `media` | URL input + media library button | `destination` names a configured media destination; the default is the first one |
+| `json` | monospace textarea | parsed as JSON before it is written |
+
+Every field also takes `label`, `help`, `placeholder` and `required`. Clearing
+a field removes the key from the frontmatter rather than writing an empty
+value. Frontmatter keys that no field describes are kept and edited under
+**Other frontmatter**; they are never dropped. The YAML is edited as a
+document, so comments and key order survive.
+
+`layout` is the tabs of the form, in order. Fields not listed go into a final
+**More fields** tab, so nothing is hidden.
+
+**Creating documents.** The **New** dialog lists the types with a `create`
+option. The file path is filled from `create.path`, where `{title}`,
+`{slug}` (the title as a slug), `{today}` (YYYY-MM-DD) and `{type}` (the type
+id) are replaced. For Markdown files `frontmatter` is written as YAML (string
+values, including inside lists, get the same variables) followed by `body`.
+For JSON and YAML files `frontmatter` becomes the file, or `content` — a full
+file template — replaces both. Without any `create` option, the New dialog
+falls back to the four built-in templates (page, blog post, data file, blank
+file).
+
+**Draft toggle.** `draftField` names the frontmatter key the Draft/Published
+toggle reads and writes; it defaults to `draft`. `draftField: false` hides the
+toggle for that type (use it for JSON files or pages without drafts).
+
+**Mistakes fail at startup** with a message naming the type and key: an
+unknown field type, a `select` without options, a layout that names a field
+that does not exist or lists it twice, a `create.path` outside `contentDir`
+or one with `..`, a nested object in create frontmatter, or a `media` field
+pointing at a media destination that is not configured.
 
 ## How saving works
 
@@ -311,12 +439,16 @@ The button next to **Save** sets, for the next save or new document:
 
 ## Deployment
 
-The public site can be prerendered (`nuxt generate`). The admin writes files and
-runs Git, so it needs a **Node server** with a checkout - not a static host:
+There are two repository modes.
 
-- Node 22 (or any Node-compatible host with `node:fs` and `node:child_process`),
-- `git` installed and able to commit (user name and email configured) and push
-  (credentials or an SSH key) if you want pushes,
+### Local Git (default)
+
+The default mode writes to `contentDir` and runs Git, so the admin needs a Node
+server with a writable checkout:
+
+- Node 22 (or another Node-compatible host with `node:fs` and
+  `node:child_process`),
+- `git` installed with a configured user and push credentials,
 - `contentDir` writable by the server process.
 
 ```bash
@@ -324,6 +456,66 @@ NUXT_CONTENT_DASHBOARD_PASSWORD=change-me \
 NUXT_CONTENT_DASHBOARD_SESSION_SECRET=$(openssl rand -hex 32) \
 node .output/server/index.mjs
 ```
+
+### GitHub repository (Cloudflare Workers or Pages Functions)
+
+Use the GitHub driver when the dashboard must be available in a browser without
+a server checkout. The dashboard reads and commits Markdown through the GitHub
+Contents API; a GitHub commit then starts the connected Cloudflare Pages build.
+The browser never receives the GitHub token.
+
+```ts
+export default defineNuxtConfig({
+  modules: ['nuxt-content-dashboard', '@nuxt/ui', '@nuxt/content'],
+  contentDashboard: {
+    contentDir: 'content',
+    repository: {
+      driver: 'github',
+      owner: 'your-github-account',
+      repository: 'your-site',
+      branch: 'main',
+      contentPath: 'content',
+    },
+    media: {
+      destinations: [{
+        id: 'r2',
+        label: 'Cloudflare R2',
+        driver: 's3',
+        bucket: 'your-bucket',
+        endpoint: 'https://<ACCOUNT_ID>.r2.cloudflarestorage.com',
+        region: 'auto',
+        publicUrl: 'https://media.example.com',
+      }],
+    },
+  },
+})
+```
+
+Set these as server-side Cloudflare variables/secrets:
+
+```text
+NUXT_CONTENT_DASHBOARD_PASSWORD=change-me
+NUXT_CONTENT_DASHBOARD_SESSION_SECRET=<random secret>
+NUXT_CONTENT_DASHBOARD_REPOSITORY_TOKEN=<fine-grained GitHub token>
+NUXT_CONTENT_DASHBOARD_MEDIA_R2_ACCESS_KEY_ID=<R2 access key>
+NUXT_CONTENT_DASHBOARD_MEDIA_R2_SECRET_ACCESS_KEY=<R2 secret>
+```
+
+A GitHub token needs repository Contents read/write permission. For a
+multi-site hosted service, use a GitHub App installation token instead of one
+personal token; the repository driver keeps the credential server-side either
+way. Configure the Nuxt app as a Cloudflare Worker/Pages Function so the
+`/admin` page and `/api/content-dashboard/*` routes execute at runtime. A
+static `nuxt generate` deployment can serve the public site but cannot run the
+editor API.
+
+Cloudflare's current Nuxt guide recommends Workers with Static Assets for new
+full-stack deployments. A separate Pages project can serve the public static
+site: the dashboard Worker commits to GitHub, and the Pages project rebuilds the
+branch. Pages Deploy Hooks are optional when the project is already connected to
+GitHub; set `NUXT_CONTENT_DASHBOARD_DEPLOY_HOOK` only when an explicit hook is
+needed. The free Pages plan currently allows 500 builds per month, so frequent
+saves should be batched or the plan/build target reviewed.
 
 ## API
 
@@ -358,7 +550,6 @@ src/runtime/app/               dashboard pages, shell component, components, com
 src/runtime/server/            API handlers and (auth, paths, Git, documents, media) utils
 playground/                    Nuxt app used to develop the module (public site)
 test/                          unit tests (paths, sessions, documents, requests, media, module)
-docs/                          project brief, agreed spec and decision log
 ```
 
 ## Playground

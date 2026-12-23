@@ -18,6 +18,10 @@ const { data: posts } = await useAsyncData('home-posts', () =>
     .all(),
 )
 
+const { data: homeDoc } = await useAsyncData('home-index', () =>
+  queryCollection('content').path('/').first(),
+)
+
 const meta = computed<Record<string, unknown>>(() => settings.value ?? {})
 const heroSubtitle = computed(() => String(meta.value.heroSubtitle ?? ''))
 
@@ -58,6 +62,10 @@ useSeoMeta({ title: 'Sulcalibur', description: heroSubtitle })
         <a :href="link.url" rel="me noopener" target="_blank">{{ link.displayName }}</a>
       </li>
     </ul>
+
+    <div v-if="homeDoc" class="prose my-8">
+      <ContentRenderer :value="homeDoc" />
+    </div>
 
     <h2 class="section-title">Latest writing</h2>
     <ul class="post-list">

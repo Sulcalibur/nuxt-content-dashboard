@@ -9,12 +9,17 @@ import type {
   ResolvedMediaS3Destination,
 } from '../src/runtime/server/utils/media-config'
 import {
+  createMediaDirectory,
   deleteMedia,
+  deleteMediaDirectory,
   listMedia,
   mediaDestinationInfos,
   mediaExists,
+  moveMedia,
+  renameMediaDirectory,
   resetMediaClients,
   resolveMediaDestination,
+  safeMediaDirectory,
   safeMediaPath,
   uploadMedia,
 } from '../src/runtime/server/utils/media'
@@ -36,6 +41,7 @@ vi.mock('@aws-sdk/client-s3', () => {
     },
     ListObjectsV2Command: command('list'),
     PutObjectCommand: command('put'),
+    CopyObjectCommand: command('copy'),
     DeleteObjectCommand: command('delete'),
     HeadObjectCommand: command('head'),
   }
@@ -137,6 +143,7 @@ describe('local media destination', () => {
   it('lists media files with their public URL and size', async () => {
     const listing = await listMedia(localDestination(directory()))
     expect(listing.truncated).toBe(false)
+    expect(listing.directories).toEqual(['photos'])
     expect(listing.media).toEqual([
       expect.objectContaining({
         path: 'photos/cat.png',
@@ -183,6 +190,54 @@ describe('local media destination', () => {
         expect.objectContaining({ statusCode: 403 }),
       )
     }
+  })
+
+  it('creates nested local folders, slugifies spaces, and lists them even when empty', async () => {
+    const destination = localDestination(directory())
+    await expect(createMediaDirectory(destination, 'Naming Folder/2026 Hero')).resolves.toBe(
+      'naming-folder/2026-hero',
+    )
+
+    const listing = await listMedia(destination)
+    expect(listing.directories).toEqual([
+      'naming-folder',
+      'naming-folder/2026-hero',
+      'photos',
+    ])
+    expect(() => safeMediaDirectory(destination, '../escape')).toThrowError(
+      expect.objectContaining({ statusCode: 403 }),
+    )
+  })
+
+  it('moves a local media file into a folder and updates its URL', async () => {
+    const destination = localDestination(directory())
+    const moved = await moveMedia(destination, 'root.jpg', 'photos/moved/root.jpg')
+    expect(moved).toMatchObject({
+      path: 'photos/moved/root.jpg',
+      url: '/uploads/photos/moved/root.jpg',
+      size: 1,
+    })
+    await expect(mediaExists(destination, 'root.jpg')).resolves.toBe(false)
+    await expect(mediaExists(destination, 'photos/moved/root.jpg')).resolves.toBe(
+      true,
+    )
+  })
+
+  it('deletes empty folders, blocks deleting non-empty folders, and renames folders with slugification', async () => {
+    const destination = localDestination(directory())
+    await createMediaDirectory(destination, 'empty-dir')
+    await expect(deleteMediaDirectory(destination, 'empty-dir')).resolves.toBe('empty-dir')
+    await expect(deleteMediaDirectory(destination, 'photos')).rejects.toThrowError(
+      expect.objectContaining({ statusCode: 409 }),
+    )
+
+    mkdirSync(join(destination.dir, 'naming folder'), { recursive: true })
+    await expect(
+      renameMediaDirectory(destination, 'naming folder', 'Renamed Folder'),
+    ).resolves.toEqual({ from: 'naming folder', to: 'renamed-folder' })
+    const listing = await listMedia(destination)
+    expect(listing.directories).toContain('renamed-folder')
+    expect(listing.directories).not.toContain('naming folder')
   })
 
   it('rejects a path that escapes through a symlink with a 403', () => {
@@ -250,6 +305,7 @@ describe('s3 media destination', () => {
       input: { ContinuationToken: 'page-2' },
     })
     expect(listing.truncated).toBe(false)
+    expect(listing.directories).toEqual(['photos'])
     expect(listing.media).toEqual([
       {
         path: 'dog.webp',
@@ -323,6 +379,78 @@ describe('s3 media destination', () => {
     await expect(mediaExists(s3Destination(), 'cat.png')).rejects.toThrowError(
       expect.objectContaining({ statusCode: 502 }),
     )
+  })
+
+  it('creates folder marker objects in S3/R2', async () => {
+    send.mockResolvedValue({})
+    await expect(createMediaDirectory(s3Destination(), 'blog/2026')).resolves.toBe(
+      'blog/2026',
+    )
+    expect(send.mock.calls[0]?.[0]).toMatchObject({
+      type: 'put',
+      input: {
+        Bucket: 'site-media',
+        Key: 'images/blog/2026/',
+        ContentType: 'application/x-directory',
+      },
+    })
+  })
+
+  it('moves an S3/R2 object via copy then delete', async () => {
+    send.mockResolvedValue({})
+    const moved = await moveMedia(
+      s3Destination(),
+      'photos/cat.png',
+      'blog/cat.png',
+    )
+    expect(moved).toMatchObject({
+      path: 'blog/cat.png',
+      url: 'https://media.example.com/images/blog/cat.png',
+    })
+    expect(send.mock.calls[0]?.[0]).toMatchObject({
+      type: 'copy',
+      input: {
+        Bucket: 'site-media',
+        CopySource: 'site-media/images/photos/cat.png',
+        Key: 'images/blog/cat.png',
+      },
+    })
+    expect(send.mock.calls[1]?.[0]).toMatchObject({
+      type: 'delete',
+      input: {
+        Bucket: 'site-media',
+        Key: 'images/photos/cat.png',
+      },
+    })
+  })
+
+  it('renames S3/R2 folders by copying and deleting prefixed objects', async () => {
+    send
+      .mockResolvedValueOnce({
+        Contents: [{ Key: 'images/naming folder/cat.png' }],
+        IsTruncated: false,
+      })
+      .mockResolvedValue({})
+
+    await expect(
+      renameMediaDirectory(s3Destination(), 'naming folder', 'Clean Folder'),
+    ).resolves.toEqual({ from: 'naming folder', to: 'clean-folder' })
+
+    expect(send.mock.calls[1]?.[0]).toMatchObject({
+      type: 'copy',
+      input: {
+        Bucket: 'site-media',
+        CopySource: 'site-media/images/naming%20folder/cat.png',
+        Key: 'images/clean-folder/cat.png',
+      },
+    })
+    expect(send.mock.calls[2]?.[0]).toMatchObject({
+      type: 'delete',
+      input: {
+        Bucket: 'site-media',
+        Key: 'images/naming folder/cat.png',
+      },
+    })
   })
 
   it('validates keys without touching the filesystem', () => {

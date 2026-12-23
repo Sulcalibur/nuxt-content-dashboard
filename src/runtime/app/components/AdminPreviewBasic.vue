@@ -46,7 +46,7 @@ onMounted(() => {
 const srcdoc = computed(() => {
   const origin = import.meta.client ? location.origin : ''
   return `<!doctype html><html><head><meta charset="utf-8"><base href="${origin}/"><style>${siteCss.value}
-    body{margin:0;padding:32px 24px;background:var(--paper,#fff);color:var(--ink,#111)}
+    body{margin:0;padding:32px 24px;background:var(--paper,Canvas);color:var(--ink,CanvasText)}
     .preview-wrap{max-width:76ch;margin:0 auto}
   </style></head><body><article class="prose preview-wrap">${html.value}</article></body></html>`
 })

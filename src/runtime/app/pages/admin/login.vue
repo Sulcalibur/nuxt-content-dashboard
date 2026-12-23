@@ -36,7 +36,10 @@ const fields: AuthFormField[] = [
 ]
 
 useSeoMeta({ title: 'Sign in · Content dashboard' })
-useHead({ meta: [{ name: 'robots', content: 'noindex, nofollow' }] })
+useHead({
+  htmlAttrs: { class: 'nuxt-content-dashboard-page' },
+  meta: [{ name: 'robots', content: 'noindex, nofollow' }],
+})
 
 async function onSubmit({ data }: FormSubmitEvent<{ password: string }>) {
   error.value = ''
@@ -71,7 +74,7 @@ async function onSubmit({ data }: FormSubmitEvent<{ password: string }>) {
           description="One shared password protects this dashboard."
           icon="i-lucide-lock-keyhole"
           :as="{ title: 'h1' }"
-          :submit="{ label: 'Enter dashboard', block: true }"
+          :submit="{ label: 'Enter dashboard', block: true, color: 'neutral' }"
           :loading="pending"
           @submit="onSubmit"
         >
@@ -80,7 +83,7 @@ async function onSubmit({ data }: FormSubmitEvent<{ password: string }>) {
           </template>
           <template #footer>
             Set the password with
-            <code class="rounded bg-elevated px-1 py-0.5 font-mono">NUXT_CONTENT_DASHBOARD_PASSWORD</code>
+            <span class="rounded bg-elevated px-1 py-0.5 font-mono">NUXT_CONTENT_DASHBOARD_PASSWORD</span>
             in your environment.
           </template>
         </UAuthForm>

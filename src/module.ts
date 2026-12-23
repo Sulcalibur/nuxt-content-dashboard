@@ -1,13 +1,16 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { readFile } from 'node:fs/promises'
 import {
   addComponent,
   addComponentsDir,
   addImportsDir,
   addServerHandler,
+  addTemplate,
   createResolver,
   defineNuxtModule,
   extendPages,
   hasNuxtModule,
+  resolvePath,
   useLogger,
 } from '@nuxt/kit'
 import {
@@ -25,8 +28,22 @@ import {
   discoverContentComponents,
   mergePaletteComponents,
 } from './palette-discovery'
+import {
+  discoverLayouts,
+  discoverPageTypes,
+  mergeDiscoveredPageTypes,
+} from './page-type-discovery'
 import { tailwindSourcePlugin } from './tailwind-source'
+import { DASHBOARD_STYLESHEET, dashboardCss } from './dashboard-css'
 import type { PaletteComponentOption } from './runtime/app/utils/palette'
+import {
+  resolvePageTypes,
+  type PageTypeOptions,
+} from './runtime/app/utils/page-types'
+import {
+  resolveContentRepositoryOptions,
+  type ContentRepositoryOptions,
+} from './runtime/server/utils/repository-config'
 
 export type {
   MediaDestination,
@@ -35,6 +52,20 @@ export type {
   MediaS3Destination,
 } from './runtime/server/utils/media-config'
 export type { PaletteComponentOption } from './runtime/app/utils/palette'
+export type {
+  ContentRepositoryOptions,
+  ResolvedContentRepositoryOptions,
+} from './runtime/server/utils/repository-config'
+export type {
+  PageFieldOptions,
+  PageFieldType,
+  PageTypeCreateOptions,
+  PageTypeFrontmatterValue,
+  PageTypeLayoutTab,
+  PageTypeOptions,
+  ResolvedPageField,
+  ResolvedPageType,
+} from './runtime/app/utils/page-types'
 
 export interface ModuleOptions {
   /**
@@ -48,6 +79,12 @@ export interface ModuleOptions {
    * @default '<rootDir>/content'
    */
   contentDir: string
+  /**
+   * Where the dashboard stores content at runtime. The default uses the local
+   * checkout. Use `driver: 'github'` for Cloudflare Workers or Pages Functions;
+   * edits are committed through the GitHub API and can trigger a deployment.
+   */
+  repository?: ContentRepositoryOptions
   /**
    * Shared dashboard password. Prefer `NUXT_CONTENT_DASHBOARD_PASSWORD`;
    * this option exists as a fallback for local development only.
@@ -84,6 +121,11 @@ export interface ModuleOptions {
    * `components/content/` directory are found automatically.
    */
   components: PaletteComponentOption[]
+  /**
+   * Page types: per-type editing forms, layout and create templates. Without
+   * them every document uses the generic form derived from its collection.
+   */
+  types: Record<string, PageTypeOptions>
 }
 
 export interface PreviewOptions {
@@ -95,7 +137,7 @@ export interface PreviewOptions {
   wrapperClass: string
 }
 
-type ServerMethod = 'get' | 'post' | 'put' | 'delete'
+type ServerMethod = 'get' | 'post' | 'put' | 'patch' | 'delete'
 
 const DEFAULT_MEDIA_MAX_SIZE = 10 * 1024 * 1024
 
@@ -160,6 +202,34 @@ function resolveLocalDestination(
     publicPath,
     git: destination.git ?? true,
   }
+}
+
+/**
+ * Nuxt UI does not add a stylesheet: the host is expected to have a CSS
+ * entry that imports `tailwindcss` and `@nuxt/ui`. That entry is also where
+ * the dashboard's Tailwind source is appended (see `tailwind-source.ts`), so
+ * without one the dashboard renders unstyled. When the host has no such
+ * entry, add one, so a working dashboard does not depend on a line the host
+ * could forget.
+ */
+async function ensureTailwindStylesheet(nuxt: {
+  options: { css?: Array<string | Record<string, unknown>> }
+}): Promise<void> {
+  for (const entry of nuxt.options.css ?? []) {
+    if (typeof entry !== 'string') continue
+    const path = await resolvePath(entry).catch(() => undefined)
+    const code = path ? await readFile(path, 'utf-8').catch(() => '') : ''
+    if (/@import\s+["']tailwindcss["']/.test(code)) return
+  }
+
+  nuxt.options.css ??= []
+  nuxt.options.css.push(
+    addTemplate({
+      filename: 'nuxt-content-dashboard-tailwind.css',
+      write: true,
+      getContents: () => "@import 'tailwindcss';\n@import '@nuxt/ui';\n",
+    }).dst,
+  )
 }
 
 function resolveS3Destination(
@@ -256,6 +326,7 @@ export default defineNuxtModule<ModuleOptions>({
   defaults: {
     adminPath: '/admin',
     contentDir: 'content',
+    repository: { driver: 'filesystem' },
     password: undefined,
     sessionSecret: undefined,
     deployHookUrl: undefined,
@@ -267,6 +338,7 @@ export default defineNuxtModule<ModuleOptions>({
     // Resolved in setup, like media.destinations: an array default would be
     // concatenated with the user's entries instead of replaced.
     components: [],
+    types: {},
   },
   async setup(options, nuxt) {
     const logger = useLogger('nuxt-content-dashboard')
@@ -274,14 +346,44 @@ export default defineNuxtModule<ModuleOptions>({
 
     const adminPath = normalizeAdminPath(options.adminPath)
     const contentDir = resolve(nuxt.options.rootDir, options.contentDir)
+    const repository = resolveContentRepositoryOptions(
+      options.repository,
+      options.contentDir,
+    )
     const media = resolveMediaOptions(options.media, nuxt.options.rootDir)
+    if (
+      repository.driver === 'github' &&
+      media.destinations.some((destination) => destination.driver === 'local')
+    ) {
+      throw new Error(
+        'contentDashboard.repository.driver "github" cannot use local media destinations. Configure an S3-compatible destination such as Cloudflare R2.',
+      )
+    }
+    const srcDirs = (nuxt.options._layers ?? [])
+      .map((layer) => layer.config.srcDir)
+      .filter((srcDir): srcDir is string => typeof srcDir === 'string')
+    const layouts = await discoverLayouts(srcDirs)
+    const discoveredTypes = await discoverPageTypes(srcDirs, contentDir, layouts)
+    const pageTypes = resolvePageTypes(
+      mergeDiscoveredPageTypes(discoveredTypes, options.types),
+    )
+
+    // A media field can only point at a destination the host configured.
+    const destinationIds = new Set(media.destinations.map((destination) => destination.id))
+    for (const type of pageTypes) {
+      for (const field of Object.values(type.fields)) {
+        if (field.type !== 'media' || !field.destination) continue
+        if (!destinationIds.has(field.destination)) {
+          throw new Error(
+            `contentDashboard.types.${type.id}.fields.${field.key}: media destination "${field.destination}" is not configured in contentDashboard.media.destinations.`,
+          )
+        }
+      }
+    }
 
     // Components in `components/content/` are the ones Nuxt Content makes
     // available to Markdown. They are read here, at build time, the same
     // moment Nuxt Content registers that directory.
-    const srcDirs = (nuxt.options._layers ?? [])
-      .map((layer) => layer.config.srcDir)
-      .filter((srcDir): srcDir is string => typeof srcDir === 'string')
     const palette = mergePaletteComponents(
       await discoverContentComponents(srcDirs),
       options.components,
@@ -315,6 +417,8 @@ export default defineNuxtModule<ModuleOptions>({
       gitPush: options.gitPush,
       preview: { wrapperClass: options.preview.wrapperClass },
       palette,
+      layouts,
+      types: pageTypes,
     }
 
     // Private: never exposed to the client. contentDir and the media
@@ -324,6 +428,8 @@ export default defineNuxtModule<ModuleOptions>({
     nuxt.options.runtimeConfig.contentDashboard = {
       adminPath,
       contentDir,
+      rootDir: nuxt.options.rootDir,
+      repository,
       deployHookUrl,
       gitPush: options.gitPush,
       password,
@@ -352,8 +458,15 @@ export default defineNuxtModule<ModuleOptions>({
     // behaviour, so say exactly what to install.
     if (!hasNuxtModule('@nuxt/ui', nuxt)) {
       logger.warn(
-        '@nuxt/ui is not installed. The content dashboard UI is built with Nuxt UI components: run `npx nuxi module add ui` and add `@nuxt/ui` to your modules.',
+        '@nuxt/ui is not installed. The content dashboard UI is built with Nuxt UI components: run `nuxi module add ui` and add `@nuxt/ui` to your modules.',
       )
+    } else {
+      // Nuxt UI does not add its own stylesheet: the host is expected to have
+      // a CSS entry that imports `tailwindcss` and `@nuxt/ui`, which is also
+      // where the dashboard's Tailwind source is appended. A host that has
+      // no such entry would get an unstyled dashboard, so add one for it
+      // rather than leave the missing import as a trap.
+      await ensureTailwindStylesheet(nuxt)
     }
 
     extendPages((pages) => {
@@ -403,6 +516,14 @@ export default defineNuxtModule<ModuleOptions>({
     addApiHandler('/media', 'get', 'media/index.get')
     addApiHandler('/media', 'post', 'media/index.post')
     addApiHandler('/media', 'delete', 'media/index.delete')
+    addApiHandler('/media/settings', 'get', 'media/settings.get')
+    addApiHandler('/media/settings', 'put', 'media/settings.put')
+    addApiHandler('/media/test', 'post', 'media/test.post')
+    addApiHandler('/media/directories', 'post', 'media/directories.post')
+    addApiHandler('/media/directories', 'patch', 'media/directories.patch')
+    addApiHandler('/media/directories', 'delete', 'media/directories.delete')
+    addApiHandler('/media/move', 'post', 'media/move.post')
+    addApiHandler('/media/references', 'get', 'media/references.get')
     addApiHandler('/documents', 'get', 'documents/index.get')
     addApiHandler('/documents', 'post', 'documents/index.post')
     addApiHandler('/documents/**:path', 'get', 'documents/[...path].get')
@@ -418,6 +539,17 @@ export default defineNuxtModule<ModuleOptions>({
     if (hasContent) {
       addApiHandler('/schema', 'get', 'schema.get')
     }
+
+    // The dashboard's own surface, `color-scheme` and the DevTools toggle:
+    // see `src/dashboard-css.ts`. Scoped to the admin pages by the class they
+    // put on `<html>`; the rest of the host app is untouched.
+    nuxt.options.css.push(
+      addTemplate({
+        filename: DASHBOARD_STYLESHEET,
+        write: true,
+        getContents: () => dashboardCss,
+      }).dst,
+    )
 
     // The preview always renders one component under this name: the MDC
     // renderer with @nuxt/content, the plain Markdown fallback without it.
